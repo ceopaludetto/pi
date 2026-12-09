@@ -89,18 +89,22 @@ the wave), so the user can follow the work without asking. Use `rex({action: "re
 - Watch each subagent: with `watch: true` on `open` as above, or with `rex({action: "watch", block})` for a pane that
   is already open. `rex({action: "watch", blocks: [...]})` watches several panes at once, each with its own report. The
   call returns at once, and the footer shows the watched panes, so keep working. Each result arrives later as a
-  `rex-watch` message with the last screen lines, when the pane's agent is `done`, `blocked` or `error`, or
-  `stalled` when its screen did not change during a whole wait round. Do not poll watched panes with `wait` or
+  `rex-watch` message with the agent's last reply (what `reply` returns, so a final `DONE` or `BLOCKED` message arrives
+  whole), when the pane's agent is `done`, `blocked` or `error`, or `stalled` with its last screen lines when its
+  screen did not change during a whole wait round. If the reply cannot be read, the message says why and holds the
+  screen lines instead. Do not poll watched panes with `wait` or
   `read`. `/background` lists the watches and `/background cancel <block|all>` stops them.
 - After answering or correcting a pane, watch it again.
-- A pane that reports `done` may be waiting for an answer. Read its last message before treating it as finished.
+- A pane that reports `done` may be waiting for an answer. Read its last message with
+  `rex({action: "reply", block})` before treating it as finished; `list` shows the tab of each pane.
 - A `stalled` report, the same tool call on screen for many minutes, a growing elapsed time on one command, or an
-  unanswered question means the subagent is stuck. Read its screen with `rex({action: "read", block, lines: 30})`,
+  unanswered question means the subagent is stuck. Read what it is doing with `rex({action: "read", block, lines: 30})`,
   press `escape`, give it what it was missing, and let it continue. Do not wait for the user to notice.
 - A pane in the `error` state with a rate limit (HTTP 429) is not broken. Wait for the retry time it shows, then send
   `continue`. When the account has per-model limits, spread a large wave across models or providers.
-- Panes are narrow and cut long messages. Read the pull request description with `gh pr view <n> --json body`
-  instead of the screen.
+- Panes are narrow and cut long messages, and their screens end with the agent's footer. Use
+  `rex({action: "reply", block})` for what an agent said last, such as its `DONE` or `BLOCKED` message, and read the
+  pull request description with `gh pr view <n> --json body`. Use `read` only for what is on the screen now.
 
 ## 7. Review and merge
 

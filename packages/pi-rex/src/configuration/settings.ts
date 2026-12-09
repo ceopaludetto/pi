@@ -27,6 +27,7 @@ export const REX_ACTIONS = [
 	"close",
 	"watch",
 	"move",
+	"reply",
 ] as const;
 
 export const REX_PLACEMENTS = ["tab", "right", "below", "float"] as const;
@@ -48,6 +49,9 @@ export const FULL_IDENTIFIER_MINIMUM_LENGTH = 40;
 
 /** The shortest id ending that names a pane, so "1" or "a" cannot pick a pane by accident. */
 export const MINIMUM_SUFFIX_LENGTH = 4;
+
+/** The label Rex gives a tab nobody named: "Window" and the end of its id. */
+export const DEFAULT_TAB_LABEL_PATTERN = /^Window [0-9a-f]{8}$/;
 
 /** The most panes `list` asks for a status, one rex call each, eight at a time. */
 export const MAXIMUM_LISTED_PANES = 32;
@@ -71,6 +75,18 @@ export const SHELL_FLAVOR = "com.superlogical.terminal.shell";
 
 /** A float's [x, y, w, h] as fractions of its window, the size of the ctrl+- scratch terminal. */
 export const FLOAT_BOUNDS = [0.1, 0.1, 0.8, 0.8] as const;
+
+/** The program name Pi reports with its resume command. */
+export const PI_PROGRAM = "pi";
+
+/** How much of the end of a session file `reply` reads first; it reads eight times more while it finds no reply. */
+export const REPLY_READ_BYTES = 65_536;
+
+/** How many times larger each further read of a session file is. */
+export const REPLY_READ_GROWTH = 8;
+
+/** The longest reason a watch report gives for falling back to the screen. */
+export const MAXIMUM_REASON_CHARACTERS = 240;
 
 /** The key the footer status is published under; pi-starship shows it as `status:rex`. */
 export const STATUS_KEY = "rex";

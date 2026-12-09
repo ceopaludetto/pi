@@ -35,6 +35,7 @@ const FIELDS: { readonly [Action in RexParameters["action"]]: readonly (keyof Re
 	send: ["action", "block", "text", "keys", "wait", "states", "timeout"],
 	wait: ["action", "block", "pattern", "regex", "port", "states", "timeout"],
 	status: ["action", "block"],
+	reply: ["action", "block"],
 	list: ["action"],
 	rename: ["action", "block", "label", "tab"],
 	focus: ["action", "block"],
@@ -266,6 +267,9 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 
 		case "status":
 			return block === undefined ? needBlock() : succeed({ kind: "Status", target: block });
+
+		case "reply":
+			return block === undefined ? needBlock() : succeed({ kind: "Reply", target: block });
 
 		case "list":
 			return succeed({ kind: "List" });

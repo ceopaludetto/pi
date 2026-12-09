@@ -129,6 +129,9 @@ export function listArguments(here: Here): readonly string[] {
 }
 
 /** `rex block call` arguments for a terminal method that takes no arguments. */
-export function callArguments(block: string, method: "program_status" | "process" | "ports"): readonly string[] {
+export function callArguments(
+	block: string,
+	method: "program_status" | "process" | "ports" | "program_resume_records",
+): readonly string[] {
 	return ["block", "call", "-b", block, method];
 }

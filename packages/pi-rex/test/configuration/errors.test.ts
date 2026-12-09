@@ -5,6 +5,8 @@ import {
 	AmbiguousPane,
 	InvalidRequest,
 	LabelTaken,
+	NoReplyYet,
+	NoSessionReported,
 	NoSuchPane,
 	NotInRex,
 	OpenUncertain,
@@ -12,6 +14,9 @@ import {
 	PromptNotStarted,
 	PromptStalled,
 	RexFailed,
+	SessionNotFound,
+	SessionUnreadable,
+	SeveralSessions,
 	TabInUse,
 	TabNotNamed,
 	UnexpectedOutput,
@@ -105,6 +110,45 @@ describe("error messages", () => {
 			new TabInUse({ label: "A1", block: "block:a", reason: "own", others: [] }).message,
 			"holds this Pi's own pane",
 		);
+	});
+
+	it("explain why a reply cannot be read, and what to do instead", () => {
+		assert.strictEqual(
+			new OwnPane({ action: "reply", block: "block:pi" }).message,
+			"rex reply: block:pi is this Pi's own pane; reply reaches every pane but this one.",
+		);
+
+		const none = new NoSessionReported({ label: "dev", block: "block:a", programs: [] }).message;
+
+		assert.include(none, "\"dev\" (block:a) has reported no Pi session to Rex. Pi is not running in it");
+		assert.include(none, "Read its screen instead.");
+
+		assert.include(
+			new NoSessionReported({ label: "dev", block: "block:a", programs: ["claude"] }).message,
+			"no Pi session to Rex (it reported: claude)",
+		);
+
+		assert.include(
+			new SeveralSessions({ label: "dev", block: "block:a", sessions: ["pi --session a", "pi --session b"] }).message,
+			"reported 2 Pi sessions (pi --session a, pi --session b) and none is marked",
+		);
+
+		assert.include(
+			new SessionNotFound({ session: "abc", searched: ["/s/one", "/s/*"], matches: [] }).message,
+			"no file for session abc (searched: /s/one, /s/*)",
+		);
+
+		assert.include(
+			new SessionNotFound({ session: "abc", searched: [], matches: ["/s/a", "/s/b"] }).message,
+			"session abc matches 2 files (/s/a, /s/b), so it is not clear which one the pane uses.",
+		);
+
+		assert.strictEqual(
+			new SessionUnreadable({ path: "/s/a", reason: "EACCES: denied", code: "EACCES" }).message,
+			"rex reply: cannot read /s/a: EACCES: denied",
+		);
+
+		assert.include(new NoReplyYet({ label: "dev", file: "/s/a" }).message, "holds no reply from its agent yet");
 	});
 
 	it("explain a wait that timed out, a prompt that stalled and a terminal that may be open", () => {

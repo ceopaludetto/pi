@@ -32,6 +32,25 @@ describe("environmentFrom", () => {
 	});
 });
 
+describe("environmentFrom sessions", () => {
+	it("keeps sessions in the agent directory Pi was given, else in ~/.pi/agent", () => {
+		assert.deepStrictEqual(environmentFrom({ PI_CODING_AGENT_DIR: "/demo/agent" }).sessions, {
+			agentDirectory: "/demo/agent",
+			sessionDirectory: undefined,
+		});
+
+		assert.deepStrictEqual(environmentFrom({ HOME: "/home/me" }).sessions, {
+			agentDirectory: "/home/me/.pi/agent",
+			sessionDirectory: undefined,
+		});
+	});
+
+	it("takes a session directory from the environment, when set", () => {
+		assert.strictEqual(environmentFrom({ PI_CODING_AGENT_SESSION_DIR: "/s" }).sessions.sessionDirectory, "/s");
+		assert.isUndefined(environmentFrom({ PI_CODING_AGENT_SESSION_DIR: "" }).sessions.sessionDirectory);
+	});
+});
+
 describe("rexBinaryFrom", () => {
 	it("uses REX_BIN_DIR when set, else rex on PATH", () => {
 		assert.strictEqual(rexBinaryFrom({ REX_BIN_DIR: "/opt/rex/bin" }), "/opt/rex/bin/rex");

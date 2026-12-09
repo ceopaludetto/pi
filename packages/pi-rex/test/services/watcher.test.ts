@@ -10,7 +10,7 @@ import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
 import { fake } from "../support/fake";
-import { NoSuchPane, RexFailed } from "~/configuration/errors";
+import { NoReplyYet, NoSuchPane, RexFailed } from "~/configuration/errors";
 import { Terminals } from "~/services/terminals";
 import { Watcher } from "~/services/watcher";
 import { PiApi } from "~/utilities/define-program";
@@ -35,8 +35,27 @@ function watchOf(target: string, lines = 18): WatchRequest {
 
 const timedOut = new RexFailed({ commandArguments: ["wait"], code: -1, standardError: "", killed: true });
 
-/** A pane whose agent has finished: waits time out at once, the status says done. */
+const noReply = new NoReplyYet({ label: "agent", file: "/sessions/one.jsonl" });
+
+function lastReplyOf(body: string | undefined) {
+	return (target: string) =>
+		body === undefined
+			? Effect.fail(noReply)
+			: Effect.succeed({
+					label: target,
+					block: "block:new",
+					status: undefined,
+					session: "one",
+					file: "/sessions/one.jsonl",
+					timestamp: undefined,
+					stopReason: undefined,
+					body,
+				});
+}
+
+/** A pane whose agent has finished and left no reply to read: waits time out at once, the status says done. */
 const settledTerminals = Terminals.of({
+	lastReply: lastReplyOf(undefined),
 	run: (request: TerminalRequest) => {
 		switch (request.kind) {
 			case "Status":
@@ -51,10 +70,17 @@ const settledTerminals = Terminals.of({
 	},
 });
 
+/** A pane whose agent has finished and left the reply "DONE: the work is merged". */
+const repliedTerminals = Terminals.of({
+	...settledTerminals,
+	lastReply: lastReplyOf("DONE: the work is merged"),
+});
+
 /** A pane that never settles: every call waits for ever. */
-const hangingTerminals = Terminals.of({ run: () => Effect.never });
+const hangingTerminals = Terminals.of({ run: () => Effect.never, lastReply: () => Effect.never });
 
 const unreachableTerminals = Terminals.of({
+	lastReply: lastReplyOf(undefined),
 	run: (request: TerminalRequest) =>
 		request.kind === "Status"
 			? Effect.fail(new NoSuchPane({ action: "status", target: "ghost", panes: [] }))
@@ -146,9 +172,31 @@ describe("Watcher", () => {
 
 			assert.strictEqual(messages().length, 1);
 			assert.deepStrictEqual(messages()[0]?.[1], { deliverAs: "followUp", triggerTurn: true });
-			assert.match(messages()[0]?.[0].content ?? "", /^Rex pane "agent" is done after \d+s:\n\nfinal answer$/);
+			assert.match(
+				messages()[0]?.[0].content ?? "",
+				new RegExp([
+					String.raw`^Rex pane "agent" is done after \d+s:\n\n`,
+					String.raw`\[Showing the screen, not the reply: rex reply: .* holds no reply from its agent yet\.\]\n`,
+					"final answer$",
+				].join("")),
+			);
+
 			assert.deepStrictEqual(messages()[0]?.[0].details, { block: "agent", status: "done" });
 			assert.deepStrictEqual(yield* watcher.list, []);
+		}));
+
+	it.effect("reports the reply of the agent, not its screen, when there is one", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(repliedTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.start(watchOf("agent", 5), context);
+			yield* settle;
+
+			assert.match(
+				messages()[0]?.[0].content ?? "",
+				/^Rex pane "agent" is done after \d+s:\n\nDONE: the work is merged$/,
+			);
 		}));
 
 	it.effect("shows plain text under the rex key while a pane is watched, refreshed every second, then clears it", () =>

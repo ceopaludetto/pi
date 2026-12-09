@@ -1,5 +1,6 @@
 import type { TerminalEnvironment } from "./types";
 
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { INHERITED_ENVIRONMENT_NAMES } from "~/configuration/settings";
@@ -24,7 +25,12 @@ export function environmentFrom(environment: NodeJS.ProcessEnv): TerminalEnviron
 		}),
 	);
 
-	return { here, shell: environment.SHELL || "/bin/zsh", inherited };
+	const sessions = {
+		agentDirectory: environment.PI_CODING_AGENT_DIR || join(environment.HOME || homedir(), ".pi", "agent"),
+		sessionDirectory: environment.PI_CODING_AGENT_SESSION_DIR || undefined,
+	};
+
+	return { here, shell: environment.SHELL || "/bin/zsh", inherited, sessions };
 }
 
 /** Runs `$REX_BIN_DIR/rex` when set (Rex terminals set it; PATH may lack rex), else `rex` on PATH. */

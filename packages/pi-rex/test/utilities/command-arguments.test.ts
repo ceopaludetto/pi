@@ -3,6 +3,7 @@ import type { OpenRequest } from "~/utilities/types";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+	callArguments,
 	captureArguments,
 	moveArguments,
 	openArguments,
@@ -130,6 +131,18 @@ describe("openArguments", () => {
 
 	it("always names the block it captures", () => {
 		assert.deepStrictEqual(captureArguments("block:b").slice(0, 3), ["capture", "-b", "block:b"]);
+	});
+});
+
+describe("callArguments", () => {
+	it("calls a terminal method on one block", () => {
+		assert.deepStrictEqual(callArguments("block:b", "program_resume_records"), [
+			"block",
+			"call",
+			"-b",
+			"block:b",
+			"program_resume_records",
+		]);
 	});
 });
 
