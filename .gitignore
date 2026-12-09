@@ -10,7 +10,7 @@ dist
 !.env.example
 
 # Skills
-.pi/skills
+.agents/skills
 
 # macOS
 .DS_Store
