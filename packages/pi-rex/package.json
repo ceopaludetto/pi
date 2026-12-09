@@ -28,7 +28,8 @@
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.cts",
 	"files": [
-		"dist"
+		"dist",
+		"skills"
 	],
 	"publishConfig": {
 		"access": "public",
@@ -54,6 +55,9 @@
 	"pi": {
 		"extensions": [
 			"./dist/index.mjs"
+		],
+		"skills": [
+			"./skills"
 		]
 	}
 }
