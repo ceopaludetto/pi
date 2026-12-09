@@ -3,11 +3,6 @@
 	"type": "module",
 	"version": "0.1.0",
 	"description": "Starship-style status bar for pi with mode, model, tokens and path segments",
-	"pi": {
-		"extensions": [
-			"./dist/index.mjs"
-		]
-	},
 	"author": {
 		"name": "Carlos Paludetto",
 		"email": "ceo.paludetto@gmail.com"
@@ -22,10 +17,6 @@
 		"pi-package"
 	],
 	"sideEffects": false,
-	"publishConfig": {
-		"access": "public",
-		"registry": "https://registry.npmjs.org/"
-	},
 	"exports": {
 		".": {
 			"import": "./dist/index.mjs",
@@ -36,13 +27,17 @@
 	"main": "./dist/index.cjs",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.cts",
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
 	"scripts": {
 		"build": "vp pack"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-ai": ">=0.79.0",
-		"@earendil-works/pi-coding-agent": ">=0.79.0",
-		"@earendil-works/pi-tui": ">=0.79.0",
+		"@earendil-works/pi-ai": ">=1.0.1",
+		"@earendil-works/pi-coding-agent": ">=1.0.1",
+		"@earendil-works/pi-tui": ">=1.0.1",
 		"pi-mcp-adapter": ">=2.0.0"
 	},
 	"peerDependenciesMeta": {
@@ -58,5 +53,10 @@
 		"@earendil-works/pi-ai": "catalog:",
 		"@earendil-works/pi-coding-agent": "catalog:",
 		"@earendil-works/pi-tui": "catalog:"
+	},
+	"pi": {
+		"extensions": [
+			"./dist/index.mjs"
+		]
 	}
 }
