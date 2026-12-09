@@ -31,12 +31,14 @@ export const rexParameters = Type.Object({
 				"prompt, and with watch, watch it right after. read: print its screen. send: type text and/or press ",
 				"keys; with wait, also wait for an agent to finish the turn. wait: block until the program exits, ",
 				"listens on a TCP port (the way to wait for a server), output matches pattern, or an agent reaches ",
-				"one of states. status: an agent's reported state and the foreground process. list: every pane in ",
-				"this session with its state. rename: relabel a terminal (label) or the tab that holds it (tab). ",
+				"one of states. status: an agent's reported state and the foreground process. reply: the last message ",
+				"of the Pi agent in a pane, in full, read from its session instead of the screen. list: every pane in ",
+				"this session with its tab and state. rename: relabel a terminal (label) or the tab that holds it (tab). ",
 				"focus: show a pane to the user. close: close it (or its whole tab, with tab: true). move: move a pane ",
 				"next to another pane, in the same tab or another one. watch: return at once and report the pane's agent ",
 				"later, when it is done, blocked, ",
-				"errored or stalled, as a rex-watch message with its last screen lines.",
+				"errored or stalled, as a rex-watch message with its last reply (its last screen lines when it has no ",
+				"reply to read, and for a pane that is stalled or still running).",
 			].join(""),
 	}),
 	command: Type.Optional(Type.String({
@@ -111,9 +113,9 @@ export const rexParameters = Type.Object({
 		minLength: 1,
 		description:
 			[
-				"read, send, wait, status, rename, focus, close, watch, move: a pane in this session by label, block ",
-				"id, or id ending (as `list` shows them). send, rename, close and move reach every pane but this Pi's ",
-				"own.",
+				"read, send, wait, status, reply, rename, focus, close, watch, move: a pane in this session by label, ",
+				"block id, or id ending (as `list` shows them). send, reply, rename, close and move reach every pane ",
+				"but this Pi's own.",
 			].join(""),
 	})),
 	blocks: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
@@ -136,7 +138,8 @@ export const rexParameters = Type.Object({
 		minimum: 1,
 		maximum: MAXIMUM_SCREEN_LINES,
 		description: [
-			"read, watch, open with watch: how many of the last screen lines to return (watch: to report). ",
+			"read, watch, open with watch: how many of the last screen lines to return (watch: to report, when the ",
+			"reply cannot be read). ",
 			"Default 200 for read, 18 for watch.",
 		].join(""),
 	})),

@@ -73,6 +73,7 @@ export type TerminalRequest
 			readonly timeoutMilliseconds: number;
 		}
 		| { readonly kind: "Status"; readonly target: string }
+		| { readonly kind: "Reply"; readonly target: string }
 		| { readonly kind: "List" }
 		| {
 			readonly kind: "Rename";
@@ -108,6 +109,12 @@ export type WatchRequest = {
 
 export type Request = TerminalRequest | WatchRequest;
 
+/** Where Pi keeps its sessions: the agent directory, and the session directory when one was set. */
+export type SessionStorage = {
+	readonly agentDirectory: string;
+	readonly sessionDirectory: string | undefined;
+};
+
 /** Where Pi runs, from the REX_BLOCK (and REX_SESSION, if set) its Rex terminal sets. */
 export type Here = {
 	/** A session id, or Pi's block id, which the CLI resolves to the session holding it. */
@@ -135,6 +142,8 @@ export type TerminalEnvironment = {
 	readonly shell: string;
 	/** Variables `open` passes on to new terminals (see INHERITED_ENVIRONMENT_NAMES). */
 	readonly inherited: Inherited;
+	/** Where `reply` looks for the session files of the agents in the panes. */
+	readonly sessions: SessionStorage;
 };
 
 /** The status a program last reported to Rex. */
@@ -174,6 +183,56 @@ export type Pane = {
 	readonly window: string | undefined;
 	readonly isTerminal: boolean;
 };
+
+/** A command a program reported to Rex for starting itself again (OSC 7577), as `program_resume_records` lists it. */
+export type ResumeRecord = {
+	/** The last element of the command's program, such as "pi". */
+	readonly program: string;
+	readonly command: readonly string[];
+	readonly chosen: boolean;
+	readonly workingDirectory: string | undefined;
+};
+
+/** What Pi's resume command names: the session, and where Pi keeps its sessions when that is not the default. */
+export type ResumeCommand = {
+	/** A session id, or the absolute path of a session file outside the session directory. */
+	readonly session: string;
+	readonly agentDirectory: string | undefined;
+	readonly sessionDirectory: string | undefined;
+};
+
+/** The last reply of the agent in a pane, as `reply` and the watch report give it. */
+export type PaneReply = {
+	readonly label: string;
+	readonly block: string;
+	readonly status: AgentStatus | undefined;
+	readonly session: string;
+	readonly file: string;
+	readonly timestamp: string | undefined;
+	readonly stopReason: string | undefined;
+	/** The reply with the notes that go with it, cut to the output limit with the session file named. */
+	readonly body: string;
+};
+
+/**
+ * The last thing an agent said, read from its session file: its text, or the failure that ended its last message
+ * when that has no text.
+ */
+export type LastReply
+	= | {
+		readonly kind: "Text";
+		readonly text: string;
+		readonly timestamp: string | undefined;
+		readonly stopReason: string | undefined;
+		/** A prompt came after this reply and has none of its own yet. */
+		readonly promptPending: boolean;
+	}
+	| {
+		readonly kind: "Failed";
+		readonly stopReason: string;
+		readonly errorMessage: string | undefined;
+		readonly timestamp: string | undefined;
+	};
 
 /**
  * The step of `send` with `wait`, as a state machine over polled statuses.

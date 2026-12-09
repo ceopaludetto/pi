@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { assert, describe, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { lastLines, omittedNote } from "~/utilities/output";
+import { cutReplyNote, lastLines, omittedNote } from "~/utilities/output";
 
 describe("lastLines", () => {
 	it.prop(
@@ -28,6 +28,24 @@ describe("lastLines", () => {
 		assert.isAtMost(Buffer.byteLength(shown.text), 50 * 1024);
 		assert.isTrue(shown.text.endsWith("last line"));
 		assert.include(omittedNote(shown), "[showing the last 50.0KB of 195.3KB");
+	});
+});
+
+describe("cutReplyNote", () => {
+	it("is empty for a reply that was not cut", () => {
+		assert.strictEqual(cutReplyNote({ text: "a", omitted: 0, cutFrom: undefined }, "/s/f.jsonl"), "");
+	});
+
+	it("says how much was kept and where all of it is", () => {
+		const shown = lastLines(`${"x".repeat(200_000)}\nlast`, Number.MAX_SAFE_INTEGER);
+
+		assert.strictEqual(
+			cutReplyNote(shown, "/s/f.jsonl"),
+			[
+				"[showing the last 50.0KB of 195.3KB of the reply; 1 earlier lines omitted;",
+				" the session file /s/f.jsonl has all of it]\n",
+			].join(""),
+		);
 	});
 });
 

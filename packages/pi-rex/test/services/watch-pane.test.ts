@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import { TestClock } from "effect/testing";
 
-import { NoSuchPane, RexFailed } from "~/configuration/errors";
+import { NoReplyYet, NoSuchPane, RexFailed } from "~/configuration/errors";
 import { Terminals } from "~/services/terminals";
 import { watchPane } from "~/services/watch-pane";
 
@@ -18,12 +18,34 @@ type Answers = {
 	/** Whether a wait takes the whole time it was given, as it does when the agent does not reach the state. */
 	readonly waitsElapse?: boolean;
 	readonly statusFails?: boolean;
+	/** The body of the last reply of the agent; absent leaves the agent with none to read. */
+	readonly reply?: string;
 };
 
 const timedOut = new RexFailed({ commandArguments: ["wait"], code: -1, standardError: "", killed: true });
 
+const noReply = new NoReplyYet({ label: "agent", file: "/sessions/one.jsonl" });
+
 function fakeTerminals(answers: Answers, requests: Ref.Ref<readonly TerminalRequest[]>) {
 	return Terminals.of({
+		lastReply: (target) =>
+			Effect.gen(function* () {
+				yield* Ref.update(requests, (all) => [...all, { kind: "Reply" as const, target }]);
+
+				if (answers.reply === undefined)
+					return yield* noReply;
+
+				return {
+					label: "agent",
+					block: "block:new",
+					status: undefined,
+					session: "one",
+					file: "/sessions/one.jsonl",
+					timestamp: undefined,
+					stopReason: undefined,
+					body: answers.reply,
+				};
+			}),
 		run: (request) =>
 			Effect.gen(function* () {
 				yield* Ref.update(requests, (all) => [...all, request]);
@@ -71,14 +93,14 @@ function run(answers: Answers, options: { lines: number; timeoutMilliseconds: nu
 }
 
 describe("watchPane", () => {
-	it.effect("waits for the agent to start, then for a settled state, and reports the state and screen", () =>
+	it.effect("waits for the agent to start, then for a settled state, and reports its last reply, not the screen", () =>
 		Effect.gen(function* () {
 			const { outcome, requests } = yield* run(
-				{ status: [settledPi], screen: ["answer"] },
+				{ status: [settledPi], screen: ["answer"], reply: "DONE https://example.test/pull/1" },
 				{ lines: 18, timeoutMilliseconds: 3_000_000 },
 			);
 
-			assert.deepStrictEqual(outcome, { status: "done", screen: "answer" });
+			assert.deepStrictEqual(outcome, { status: "done", screen: "", reply: "DONE https://example.test/pull/1" });
 
 			assert.deepStrictEqual(requests, [
 				{
@@ -94,11 +116,31 @@ describe("watchPane", () => {
 					timeoutMilliseconds: 600_000,
 				},
 				{ kind: "Status", target: "agent" },
+				{ kind: "Reply", target: "agent" },
+			]);
+		}));
+
+	it.effect("falls back to the screen, with the reason, when the reply cannot be read", () =>
+		Effect.gen(function* () {
+			const { outcome, requests } = yield* run(
+				{ status: [settledPi], screen: ["answer"] },
+				{ lines: 18, timeoutMilliseconds: 3_000_000 },
+			);
+
+			assert.deepStrictEqual(outcome, {
+				status: "done",
+				screen: "answer",
+				replyUnavailable:
+					"rex reply: the session of \"agent\" (/sessions/one.jsonl) holds no reply from its agent yet.",
+			});
+
+			assert.deepStrictEqual(requests.slice(-2), [
+				{ kind: "Reply", target: "agent" },
 				{ kind: "Read", target: "agent", lines: 60 },
 			]);
 		}));
 
-	it.effect("reads at least the lines the report keeps", () =>
+	it.effect("reads at least the lines the report keeps when it falls back to the screen", () =>
 		Effect.gen(function* () {
 			const { requests } = yield* run(
 				{ status: [settledPi], screen: ["answer"] },
@@ -110,12 +152,13 @@ describe("watchPane", () => {
 
 	it.effect("reports a stall when a whole round leaves the screen unchanged", () =>
 		Effect.gen(function* () {
-			const { outcome } = yield* run(
-				{ status: ["pi working", "pi working"], screen: ["same", "same"], waitsElapse: true },
+			const { outcome, requests } = yield* run(
+				{ status: ["pi working", "pi working"], screen: ["same", "same"], waitsElapse: true, reply: "old" },
 				{ lines: 18, timeoutMilliseconds: 3_000_000 },
 			);
 
 			assert.deepStrictEqual(outcome, { status: "stalled", screen: "same" });
+			assert.isUndefined(requests.find((request) => request.kind === "Reply"));
 		}));
 
 	it.effect("gives up with the last screen once the total time is used", () =>

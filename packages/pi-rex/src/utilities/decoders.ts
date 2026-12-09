@@ -1,4 +1,4 @@
-import type { AgentState, AgentStatus, Pane, Ports, ProcessInformation } from "./types";
+import type { AgentState, AgentStatus, Pane, Ports, ProcessInformation, ResumeRecord } from "./types";
 
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -10,6 +10,7 @@ const TERMINAL_CREATOR = "com.superlogical.terminal";
 const SessionView = Schema.fromJsonString(Schema.Struct({
 	windows: Schema.Array(Schema.Struct({
 		window_id: Schema.String,
+		label: Schema.optional(Schema.String),
 		layers: Schema.Array(Schema.Struct({ blocks: Schema.Array(Schema.Struct({ block_id: Schema.String })) })),
 	})),
 }));
@@ -38,6 +39,18 @@ const ProcessOutput = Schema.fromJsonString(Schema.Struct({
 }));
 
 const decodeProcess = Schema.decodeUnknownResult(ProcessOutput);
+
+const ResumeRecords = Schema.fromJsonString(Schema.Struct({
+	records: Schema.Array(Schema.Struct({
+		program: Schema.String,
+		cwd: Schema.optional(Schema.String),
+		chosen: Schema.optional(Schema.Boolean),
+		command: Schema.Array(Schema.String),
+		reported_command: Schema.optional(Schema.Array(Schema.String)),
+	})),
+}));
+
+const decodeResumeRecords = Schema.decodeUnknownResult(ResumeRecords);
 
 const PortsOutput = Schema.fromJsonString(Schema.Struct({
 	status: Schema.String,
@@ -98,6 +111,32 @@ export function windowBlocksOf(standardOutput: string, block: string): WindowBlo
 /** The window holding `block` in a `session.view` result, or undefined when none does or it does not decode. */
 export function windowOf(standardOutput: string, block: string): string | undefined {
 	return windowBlocksOf(standardOutput, block)?.window;
+}
+
+/** The name of each window (tab) in a `session.view` result, by window id; empty when the output does not decode. */
+export function tabsOf(standardOutput: string): ReadonlyMap<string, string> {
+	return Result.match(decodeSessionView(standardOutput), {
+		onFailure: () => new Map<string, string>(),
+		onSuccess: (view) =>
+			new Map(view.windows.flatMap((window) => window.label === undefined ? [] : [[window.window_id, window.label]])),
+	});
+}
+
+/**
+ * The records of a `program_resume_records` result. A record's command is the one the program reported, which is
+ * the one Rex rebuilt from it when it differs.
+ */
+export function resumeRecordsOf(standardOutput: string): Result.Result<readonly ResumeRecord[], string> {
+	return Result.match(decodeResumeRecords(standardOutput), {
+		onFailure: (error) => Result.fail(String(error)),
+		onSuccess: ({ records }) =>
+			Result.succeed(records.map((record) => ({
+				program: record.program,
+				command: record.reported_command ?? record.command,
+				chosen: record.chosen === true,
+				workingDirectory: record.cwd,
+			}))),
+	});
 }
 
 /**

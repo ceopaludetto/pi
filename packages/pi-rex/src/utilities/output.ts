@@ -21,6 +21,20 @@ export function lastLines(text: string, lines: number): Shown {
 	return { text: cut.content, omitted: all.length - cut.content.split("\n").length, cutFrom: Buffer.byteLength(kept) };
 }
 
+/**
+ * The line a reply puts before the text of an agent's last message when the byte limit cut it, naming the session
+ * file that has all of it, or "" when nothing was cut.
+ */
+export function cutReplyNote(shown: Shown, file: string): string {
+	if (shown.cutFrom === undefined)
+		return "";
+
+	return [
+		`[showing the last ${formatSize(DEFAULT_MAX_BYTES)} of ${formatSize(shown.cutFrom)} of the reply; `,
+		`${shown.omitted} earlier lines omitted; the session file ${file} has all of it]\n`,
+	].join("");
+}
+
 /** The line a reply puts before a cut screen, or "" when nothing was left out. */
 export function omittedNote(shown: Shown): string {
 	if (shown.cutFrom !== undefined) {

@@ -1,10 +1,16 @@
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import type {
+	NoReplyYet,
+	SessionNotFound,
+	SessionUnreadable,
+} from "~/configuration/errors";
+import type {
 	AgentStatus,
 	Condition,
 	Listener,
 	Opened,
 	Pane,
+	PaneReply,
 	ProcessInformation,
 	Registry,
 	Settle,
@@ -22,11 +28,14 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 
 import { RexCommandLine } from "./command-line";
+import { lastReply } from "./last-reply";
+import { SessionFiles } from "./session-files";
 import {
 	AgentNotReady,
 	AmbiguousPane,
 	InvalidRequest,
 	LabelTaken,
+	NoSessionReported,
 	NoSuchPane,
 	NotInRex,
 	OpenUncertain,
@@ -34,6 +43,7 @@ import {
 	PromptNotStarted,
 	PromptStalled,
 	RexFailed,
+	SeveralSessions,
 	TabInUse,
 	TabNotNamed,
 	UnexpectedOutput,
@@ -46,6 +56,7 @@ import {
 	LIST_CONCURRENCY,
 	MAXIMUM_LISTED_PANES,
 	NOT_FOUND_EXIT_CODE,
+	PI_PROGRAM,
 	TAIL_LINES,
 } from "~/configuration/settings";
 import {
@@ -68,14 +79,24 @@ import {
 	panesOf,
 	portsOf,
 	processOf,
+	resumeRecordsOf,
 	statusOf,
+	tabsOf,
 	windowBlocksOf,
 	windowOf,
 } from "~/utilities/decoders";
-import { describeCondition, describeListeners, describeStatus, matchingListeners } from "~/utilities/descriptions";
+import {
+	describeCondition,
+	describeLastReply,
+	describeListeners,
+	describeStatus,
+	describeTab,
+	matchingListeners,
+} from "~/utilities/descriptions";
 import { environmentFrom } from "~/utilities/environment";
 import { lastLines, omittedNote } from "~/utilities/output";
 import { findOpened, isBlockId, matchPane } from "~/utilities/panes";
+import { parseResumeCommand } from "~/utilities/session-file";
 import { stepTurn } from "~/utilities/turn";
 
 export type TerminalError
@@ -93,9 +114,14 @@ export type TerminalError
 		| InvalidRequest
 		| UnexpectedOutput
 		| WaitTimedOut
-		| PromptStalled;
+		| PromptStalled
+		| NoSessionReported
+		| SeveralSessions
+		| SessionNotFound
+		| SessionUnreadable
+		| NoReplyYet;
 
-type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close" | "reply";
 
 /** Timing for waits; tests shorten it. */
 export type Timing = {
@@ -185,6 +211,7 @@ function makeTerminals(
 	commandLine: RexCommandLine["Service"],
 	environment: TerminalEnvironment,
 	timing: Timing = DEFAULT_TIMING,
+	sessionFiles: SessionFiles["Service"] = SessionFiles.local,
 ) {
 	const decoded = <Decoded>(
 		commandArguments: readonly string[],
@@ -418,8 +445,63 @@ function makeTerminals(
 				return end;
 			});
 
+		/**
+		 * The last reply of the agent in a pane, read from its session file. The pane names its session itself: Pi
+		 * reports the command that resumes it to Rex (OSC 7577), and Rex lists it as `program_resume_records`.
+		 */
+		const lastReplyOfPane = (target: string) =>
+			Effect.gen(function* () {
+				const pane = yield* resolveOther("reply", target);
+				const recordsArguments = callArguments(pane.block, "program_resume_records");
+
+				const [status, records] = yield* Effect.all([
+					statusOfBlock(pane.block),
+					decoded(recordsArguments, resumeRecordsOf),
+				]);
+
+				const sessions = records.filter((record) => record.program === PI_PROGRAM);
+				const [first, ...more] = sessions;
+
+				if (first === undefined) {
+					return yield* new NoSessionReported({
+						label: pane.label,
+						block: pane.block,
+						programs: records.map((record) => record.program),
+					});
+				}
+
+				// Rex holds one command per process; with several, only the one it would resume is the agent in front.
+				const [record, ...others] = more.length === 0 ? [first] : sessions.filter((candidate) => candidate.chosen);
+
+				if (record === undefined || others.length > 0) {
+					return yield* new SeveralSessions({
+						label: pane.label,
+						block: pane.block,
+						sessions: sessions.map((candidate) => candidate.command.join(" ")),
+					});
+				}
+
+				const command = yield* Effect.fromResult(parseResumeCommand(record.command)).pipe(
+					Effect.mapError((reason) => new UnexpectedOutput({ commandArguments: recordsArguments, reason })),
+				);
+
+				const { sessions: storage } = environment;
+				const found = yield* lastReply(sessionFiles, storage, pane.label, command, record.workingDirectory);
+
+				return {
+					label: pane.label,
+					block: pane.block,
+					status,
+					session: found.session,
+					file: found.file,
+					timestamp: found.reply.timestamp,
+					stopReason: found.reply.stopReason,
+					body: describeLastReply(found.reply, found.file, status?.state),
+				} satisfies PaneReply;
+			});
+
 		/** Like `resolve`, refusing Pi's own pane. */
-		const resolveOther = (action: "send" | "rename" | "close" | "move", target: string) =>
+		const resolveOther = (action: "send" | "rename" | "close" | "move" | "reply", target: string) =>
 			Effect.gen(function* () {
 				const found = yield* resolve(action, target);
 
@@ -605,6 +687,27 @@ function makeTerminals(
 					return reply(omittedNote(shown) + shown.text, { block, omitted: shown.omitted });
 				}
 
+				case "Reply": {
+					const found = yield* lastReplyOfPane(request.target);
+					const when = found.timestamp === undefined ? "" : ` from ${found.timestamp}`;
+
+					return reply(
+						[
+							`"${found.label}" (${found.block}): ${describeStatus(found.status)}.`,
+							` Last reply${when} (session ${found.session}):\n\n${found.body}`,
+						].join(""),
+						defined({
+							block: found.block,
+							label: found.label,
+							state: found.status?.state,
+							session: found.session,
+							file: found.file,
+							timestamp: found.timestamp,
+							stopReason: found.stopReason,
+						}),
+					);
+				}
+
 				case "Send": {
 					const target = yield* resolveOther("send", request.target);
 					const settle = request.settle;
@@ -669,13 +772,21 @@ function makeTerminals(
 					const mine = yield* Ref.get(registry);
 					const shown = panes.slice(0, MAXIMUM_LISTED_PANES);
 
+					// Tab names are a convenience: a view that cannot be had leaves them out instead of failing the list.
+					const tabs = yield* commandLine.run(viewArguments(here)).pipe(
+						Effect.map(tabsOf),
+						Effect.orElseSucceed(() => new Map<string, string>()),
+					);
+
 					const lines = yield* Effect.forEach(shown, (pane) =>
 						Effect.gen(function* () {
 							const status = pane.isTerminal ? yield* statusOfBlock(pane.block) : undefined;
 							const ours = mine.get(pane.block);
 							const who = pane.block === here.block ? " (this Pi)" : ours === undefined ? "" : " (opened here)";
+							const label = ours?.label ?? pane.label;
+							const tab = describeTab(pane.window === undefined ? undefined : tabs.get(pane.window), label);
 
-							return `- ${ours?.label ?? pane.label} ${pane.block}${who}: ${describeStatus(status)}`;
+							return `- ${label} ${pane.block}${tab}${who}: ${describeStatus(status)}`;
 						}), { concurrency: LIST_CONCURRENCY });
 
 					const more = panes.length > shown.length ? `\n[${panes.length - shown.length} more panes not shown]` : "";
@@ -784,17 +895,25 @@ function makeTerminals(
 			}
 		});
 
-		return Terminals.of({ run });
+		return Terminals.of({ run, lastReply: lastReplyOfPane });
 	});
 }
 
 export class Terminals extends Context.Service<Terminals, {
 	readonly run: (request: TerminalRequest) => Effect.Effect<Reply, TerminalError>;
+	/**
+	 * The last reply of the agent in a pane, as the `reply` action gives it, for callers that need the reply apart
+	 * from the words around it. Fails for Pi's own pane and for a pane that reported no Pi session.
+	 */
+	readonly lastReply: (target: string) => Effect.Effect<PaneReply, TerminalError>;
 }>()("rex/Terminals") {
 	public static readonly make = makeTerminals;
 
 	public static readonly layer = Layer.effect(
 		Terminals,
-		Effect.flatMap(RexCommandLine, (commandLine) => Terminals.make(commandLine, environmentFrom(process.env))),
-	).pipe(Layer.provide(RexCommandLine.layer));
+		Effect.all([RexCommandLine, SessionFiles]).pipe(
+			Effect.flatMap(([commandLine, files]) =>
+				Terminals.make(commandLine, environmentFrom(process.env), DEFAULT_TIMING, files)),
+		),
+	).pipe(Layer.provide(Layer.merge(RexCommandLine.layer, SessionFiles.layer)));
 }

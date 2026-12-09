@@ -1,4 +1,5 @@
 import type { Reply } from "./terminals";
+import type { WatchOutcome } from "./watch-pane";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { WatchRequest } from "~/utilities/types";
 
@@ -32,6 +33,21 @@ type Watches = ReadonlyMap<string, Watch>;
 
 /** The text of the footer status while panes are watched. */
 const statusText = (watches: readonly Watch[], now: number): string => `Watching ${describeWatches(watches, now)}`;
+
+/**
+ * What a report says of the pane: the agent's reply when there is one, else the last `lines` of the screen, with
+ * the reason there is no reply when the agent had settled.
+ */
+function bodyOf(outcome: WatchOutcome, lines: number): string {
+	if (outcome.reply !== undefined)
+		return outcome.reply;
+
+	const screen = cleanScreen(outcome.screen, lines);
+
+	return outcome.replyUnavailable === undefined
+		? screen
+		: `[Showing the screen, not the reply: ${outcome.replyUnavailable}]\n${screen}`;
+}
 
 /** The reason a watch failed, as the report names it. */
 function reasonOf(cause: Cause.Cause<unknown>): string {
@@ -141,7 +157,7 @@ export class Watcher extends Context.Service<Watcher, {
 				const fiber = yield* watchPane(block, request).pipe(
 					Effect.provideService(Terminals, terminals),
 					Effect.matchCauseEffect({
-						onSuccess: ({ status, screen }) => report(entry, status, cleanScreen(screen, request.lines)),
+						onSuccess: (outcome) => report(entry, outcome.status, bodyOf(outcome, request.lines)),
 						onFailure: (cause) =>
 							Cause.hasInterruptsOnly(cause) ? Effect.void : report(entry, "unreachable", reasonOf(cause)),
 					}),

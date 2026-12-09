@@ -1,5 +1,9 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -200,6 +204,65 @@ describe("program: open with prompt and watch", () => {
 		await started.command("background", "", commandContext);
 
 		assert.strictEqual(notify.mock.calls[0]?.[0], "No background watches");
+
+		await started.dispose();
+	});
+});
+
+describe("program: reply", () => {
+	const reply = JSON.stringify({
+		type: "message",
+		timestamp: "2026-12-09T22:05:00.000Z",
+		message: { role: "assistant", content: [{ type: "text", text: "DONE https://example.test/pull/17" }] },
+	});
+
+	let agentDirectory = "";
+
+	beforeEach(async () => {
+		agentDirectory = await mkdtemp(join(tmpdir(), "pi-rex-program-"));
+
+		const sessions = join(agentDirectory, "sessions", "--work-pi--");
+
+		await mkdir(sessions, { recursive: true });
+		await writeFile(join(sessions, "2026-12-09T22-00-00-000Z_one.jsonl"), `${reply}\n`);
+
+		vi.stubEnv("REX_BLOCK", "block:pi");
+		vi.stubEnv("REX_SESSION", "session:s");
+		vi.stubEnv("PI_CODING_AGENT_DIR", agentDirectory);
+	});
+
+	afterEach(async () => {
+		vi.unstubAllEnvs();
+		await rm(agentDirectory, { recursive: true, force: true });
+	});
+
+	const resume = JSON.stringify({
+		records: [{ program: "pi", cwd: "/work/pi", chosen: true, command: ["pi", "--session", "one"] }],
+	});
+
+	const paneExec = vi.fn(async (_binary: string, commandArguments: string[]): Promise<Execution> => {
+		const [command = "", sub = ""] = commandArguments;
+		const succeed = (stdout: string): Execution => ({ stdout, stderr: "", code: 0, killed: false });
+
+		if (command === "block" && sub === "ls") {
+			return succeed(JSON.stringify({
+				blocks: [{ block_id: "block:abc", label: "agent", creator_name: "com.superlogical.terminal" }],
+			}));
+		}
+
+		if (commandArguments[4] === "program_status")
+			return succeed(`{"records":[{"state":"done","updated_at":"2026-01-01T00:00:00Z","app":"pi"}]}`);
+
+		return succeed(commandArguments[4] === "program_resume_records" ? resume : "");
+	});
+
+	it("reads the last message of a pane's Pi from the session file its resume command names", async () => {
+		const started = program.start(fake<ExtensionAPI>({ exec: paneExec, sendMessage }));
+		const result = await started.tool("rex", { action: "reply", block: "agent" }, undefined, toolContext);
+
+		assert.include(textOf(result), "\"agent\" (block:abc): pi done. Last reply from 2026-12-09T22:05:00.000Z");
+		assert.include(textOf(result), "(session one):");
+		assert.isTrue(textOf(result).endsWith("DONE https://example.test/pull/17"));
 
 		await started.dispose();
 	});

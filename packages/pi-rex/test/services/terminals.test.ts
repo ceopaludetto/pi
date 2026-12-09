@@ -1,4 +1,7 @@
+import type { SessionFiles } from "~/services/session-files";
 import type { Settle, TerminalEnvironment, TerminalRequest } from "~/utilities/types";
+
+import { Buffer } from "node:buffer";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -12,6 +15,8 @@ import {
 	AmbiguousPane,
 	InvalidRequest,
 	LabelTaken,
+	NoReplyYet,
+	NoSessionReported,
 	NoSuchPane,
 	NotInRex,
 	OpenUncertain,
@@ -19,6 +24,8 @@ import {
 	PromptNotStarted,
 	PromptStalled,
 	RexFailed,
+	SessionNotFound,
+	SeveralSessions,
 	TabInUse,
 	TabNotNamed,
 	UnexpectedOutput,
@@ -33,6 +40,7 @@ const environment: TerminalEnvironment = {
 	here: { session: "session:s", block: "block:pi" },
 	shell: "/bin/zsh",
 	inherited: {},
+	sessions: { agentDirectory: "/agent", sessionDirectory: undefined },
 };
 
 function textOf(result: { readonly content: readonly { readonly type: string }[] }) {
@@ -353,6 +361,12 @@ type Script = {
 	readonly process?: string[];
 	readonly screen?: string[];
 	readonly ports?: string[];
+	/** Answers for `program_resume_records`. */
+	readonly resume?: string[];
+	/** The `session.view` output, naming the tabs. */
+	readonly view?: string;
+	/** The session files a `reply` reads; the real ones when absent. */
+	readonly files?: SessionFiles["Service"];
 };
 
 const MISSING = "missing";
@@ -388,6 +402,9 @@ function scriptedCommandLine(calls: Calls, script: Script) {
 					if (commandArguments[4] === "ports")
 						return next(script.ports, `{"status":"ok","ports":[]}`);
 
+					if (commandArguments[4] === "program_resume_records")
+						return next(script.resume, `{"records":[]}`);
+
 					const answer = next(script.process, `{"last_exit":null}`);
 
 					if (answer === MISSING)
@@ -396,11 +413,24 @@ function scriptedCommandLine(calls: Calls, script: Script) {
 					return answer;
 				}
 
+				if (command === "api" && commandArguments[4] === "session.view")
+					return script.view ?? "";
+
 				if (command === "block" && sub === "ls") {
 					return JSON.stringify({
 						blocks: [
-							{ block_id: "block:pi", label: "shell", creator_name: "com.superlogical.terminal" },
-							{ block_id: "block:new", label: "pi", creator_name: "com.superlogical.terminal" },
+							{
+								block_id: "block:pi",
+								label: "shell",
+								creator_name: "com.superlogical.terminal",
+								window_id: "window:pi",
+							},
+							{
+								block_id: "block:new",
+								label: "pi",
+								creator_name: "com.superlogical.terminal",
+								window_id: "window:w",
+							},
 						],
 					});
 				}
@@ -413,7 +443,7 @@ function scriptedCommandLine(calls: Calls, script: Script) {
 function setupScripted(script: Script = {}) {
 	return Effect.gen(function* () {
 		const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
-		const terminals = yield* Terminals.make(scriptedCommandLine(calls, script), environment, timing);
+		const terminals = yield* Terminals.make(scriptedCommandLine(calls, script), environment, timing, script.files);
 
 		yield* terminals.run({
 			kind: "Open",
@@ -968,6 +998,31 @@ describe("rename, focus, status, list", () => {
 			assert.strictEqual(textOf(result), `"agent" (block:new): pi working: Thinking; running pi.`);
 		}));
 
+	it.effect("lists the tab of each pane, leaving out tabs nobody named and tabs named like the pane", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({
+				status: [statusJson("idle", 1)],
+				view: JSON.stringify({
+					windows: [
+						{ window_id: "window:pi", label: "Window b50ed3b7", layers: [] },
+						{ window_id: "window:w", label: "Wave 1 · Reviewers", layers: [] },
+					],
+				}),
+			});
+
+			const text = textOf(yield* run({ kind: "List" }));
+
+			assert.include(text, "- shell block:pi (this Pi): ");
+			assert.include(text, "- agent block:new [tab \"Wave 1 · Reviewers\"] (opened here): pi idle");
+		}));
+
+	it.effect("lists the panes without tab names when the session view cannot be had", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ status: [statusJson("idle", 1)], view: "not json" });
+
+			assert.include(textOf(yield* run({ kind: "List" })), "- agent block:new (opened here): pi idle");
+		}));
+
 	it.effect("lists the session's panes, marking this Pi and the ones it opened", () =>
 		Effect.gen(function* () {
 			const { run } = yield* setupScripted({ status: [statusJson("idle", 1)] });
@@ -975,5 +1030,260 @@ describe("rename, focus, status, list", () => {
 
 			assert.include(text, "block:pi (this Pi)");
 			assert.include(text, "- agent block:new (opened here): pi idle");
+		}));
+});
+
+function sessionLine(role: string, text: string, timestamp = "2026-12-09T22:05:00.000Z") {
+	return JSON.stringify({
+		type: "message",
+		timestamp,
+		message: { role, content: [{ type: "text", text }], stopReason: "stop" },
+	});
+}
+
+type ResumeRecord = Readonly<Record<string, string | boolean | readonly string[]>>;
+
+const resumeJson = (...records: readonly ResumeRecord[]) => JSON.stringify({ records });
+
+function piRecord(session: string, extra: ResumeRecord = {}): ResumeRecord {
+	return {
+		program: "pi",
+		cwd: "/work/pi",
+		chosen: true,
+		command: ["pi", "--session", session],
+		...extra,
+	};
+}
+
+/** Session files in memory: `find` answers one file, `tail` the tail of its text for each size asked. */
+function fakeSessionFiles(text: string, options: { readonly missing?: boolean } = {}) {
+	const asked: number[] = [];
+	const plans: Parameters<SessionFiles["Service"]["find"]>[0][] = [];
+	const file = "/agent/sessions/--work-pi--/2026-12-09T22-00-00-000Z_one.jsonl";
+
+	const service: SessionFiles["Service"] = {
+		find: (plan) => {
+			plans.push(plan);
+
+			return options.missing === true
+				? Effect.fail(
+						new SessionNotFound({ session: plan.identifier, searched: ["/agent/sessions/--work-pi--"], matches: [] }),
+					)
+				: Effect.succeed(file);
+		},
+		tail: (_file, bytes) => {
+			asked.push(bytes);
+
+			return Effect.succeed({ text: text.slice(-bytes), isWhole: bytes >= text.length });
+		},
+	};
+
+	return { service, asked, plans, file };
+}
+
+describe("reply", () => {
+	const answered = [
+		sessionLine("user", "go"),
+		sessionLine("assistant", "DONE https://example.test/pull/17"),
+	].join("\n");
+
+	it.effect("returns the last assistant message of the pane's Pi in full, from the session it reported", () =>
+		Effect.gen(function* () {
+			const files = fakeSessionFiles(answered);
+
+			const { calls, run } = yield* setupScripted({
+				status: [statusJson("done", 1, "R2")],
+				resume: [resumeJson(piRecord("one"))],
+				files: files.service,
+			});
+
+			const result = yield* run({ kind: "Reply", target: "agent" });
+
+			assert.strictEqual(
+				textOf(result),
+				[
+					`"agent" (block:new): pi done: R2. Last reply from 2026-12-09T22:05:00.000Z (session one):`,
+					"",
+					"DONE https://example.test/pull/17",
+				].join("\n"),
+			);
+
+			assert.deepStrictEqual(result.details, {
+				block: "block:new",
+				label: "agent",
+				state: "done",
+				session: "one",
+				file: files.file,
+				timestamp: "2026-12-09T22:05:00.000Z",
+				stopReason: "stop",
+			});
+
+			assert.deepStrictEqual(files.plans, [{
+				identifier: "one",
+				file: undefined,
+				directories: ["/agent/sessions/--work-pi--"],
+				root: "/agent/sessions",
+			}]);
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).slice(-2), [
+				["block", "call", "-b", "block:new", "program_status"],
+				["block", "call", "-b", "block:new", "program_resume_records"],
+			]);
+		}));
+
+	it.effect("refuses Pi's own pane, by label or id", () =>
+		Effect.gen(function* () {
+			const files = fakeSessionFiles(answered);
+			const { run } = yield* setupScripted({ resume: [resumeJson(piRecord("one"))], files: files.service });
+
+			assert.instanceOf(failure(yield* Effect.exit(run({ kind: "Reply", target: "shell" }))), OwnPane);
+			assert.instanceOf(failure(yield* Effect.exit(run({ kind: "Reply", target: "block:pi" }))), OwnPane);
+			assert.deepStrictEqual(files.plans, []);
+		}));
+
+	it.effect("says so when the pane has reported no session, or only another program's", () =>
+		Effect.gen(function* () {
+			const none = yield* setupScripted({ resume: [resumeJson()], files: fakeSessionFiles(answered).service });
+
+			assert.deepStrictEqual(
+				failure(yield* Effect.exit(none.run({ kind: "Reply", target: "agent" }))),
+				new NoSessionReported({ label: "agent", block: "block:new", programs: [] }),
+			);
+
+			const other = yield* setupScripted({
+				resume: [resumeJson({ program: "claude", command: ["claude"] })],
+				files: fakeSessionFiles(answered).service,
+			});
+
+			assert.deepStrictEqual(
+				failure(yield* Effect.exit(other.run({ kind: "Reply", target: "agent" }))),
+				new NoSessionReported({ label: "agent", block: "block:new", programs: ["claude"] }),
+			);
+		}));
+
+	it.effect("takes the session Rex would resume when several Pi sessions are reported, and fails when none is", () =>
+		Effect.gen(function* () {
+			const two = [piRecord("old", { chosen: false }), piRecord("one")];
+			const files = fakeSessionFiles(answered);
+			const chosen = yield* setupScripted({ resume: [resumeJson(...two)], files: files.service });
+
+			yield* chosen.run({ kind: "Reply", target: "agent" });
+
+			assert.strictEqual(files.plans[0]?.identifier, "one");
+
+			const unmarked = yield* setupScripted({
+				resume: [resumeJson(piRecord("a", { chosen: false }), piRecord("b", { chosen: false }))],
+				files: fakeSessionFiles(answered).service,
+			});
+
+			const error = failure(yield* Effect.exit(unmarked.run({ kind: "Reply", target: "agent" })));
+
+			assert.instanceOf(error, SeveralSessions);
+			assert.deepStrictEqual(error instanceof SeveralSessions && error.sessions, ["pi --session a", "pi --session b"]);
+		}));
+
+	it.effect("passes the agent directory, session directory and path a resume command names to the search", () =>
+		Effect.gen(function* () {
+			const files = fakeSessionFiles(answered);
+
+			const { run } = yield* setupScripted({
+				resume: [resumeJson(piRecord("/s/2026-12-09T22-00-00-000Z_one.jsonl", {
+					command: ["pi", "--agent-dir", "/other", "--session", "/s/2026-12-09T22-00-00-000Z_one.jsonl"],
+				}))],
+				files: files.service,
+			});
+
+			yield* run({ kind: "Reply", target: "agent" });
+
+			assert.deepStrictEqual(files.plans[0], {
+				identifier: "one",
+				file: "/s/2026-12-09T22-00-00-000Z_one.jsonl",
+				directories: [],
+				root: undefined,
+			});
+		}));
+
+	it.effect("fails when the resume command names no session, when its file is missing, and when it has no reply", () =>
+		Effect.gen(function* () {
+			const bare = yield* setupScripted({
+				resume: [resumeJson(piRecord("one", { command: ["pi"] }))],
+				files: fakeSessionFiles(answered).service,
+			});
+
+			assert.instanceOf(failure(yield* Effect.exit(bare.run({ kind: "Reply", target: "agent" }))), UnexpectedOutput);
+
+			const gone = yield* setupScripted({
+				resume: [resumeJson(piRecord("one"))],
+				files: fakeSessionFiles(answered, { missing: true }).service,
+			});
+
+			assert.instanceOf(failure(yield* Effect.exit(gone.run({ kind: "Reply", target: "agent" }))), SessionNotFound);
+
+			const silent = yield* setupScripted({
+				resume: [resumeJson(piRecord("one"))],
+				files: fakeSessionFiles(sessionLine("user", "go")).service,
+			});
+
+			assert.instanceOf(failure(yield* Effect.exit(silent.run({ kind: "Reply", target: "agent" }))), NoReplyYet);
+		}));
+
+	it.effect("reads more of a long session file until it finds a reply", () =>
+		Effect.gen(function* () {
+			const filler = sessionLine("toolResult", "x".repeat(100_000));
+			const text = [sessionLine("assistant", "early reply"), filler, sessionLine("assistant", "")].join("\n");
+			const files = fakeSessionFiles(text);
+			const { run } = yield* setupScripted({ resume: [resumeJson(piRecord("one"))], files: files.service });
+			const result = yield* run({ kind: "Reply", target: "agent" });
+
+			assert.include(textOf(result), "early reply");
+			assert.deepStrictEqual(files.asked, [65_536, 524_288]);
+		}));
+
+	it.effect("warns when the agent is still working, or has a prompt it has not answered", () =>
+		Effect.gen(function* () {
+			const text = [sessionLine("assistant", "first part"), sessionLine("user", "more")].join("\n");
+			const files = fakeSessionFiles(text);
+
+			const { run } = yield* setupScripted({
+				status: [statusJson("working", 1)],
+				resume: [resumeJson(piRecord("one"))],
+				files: files.service,
+			});
+
+			const body = textOf(yield* run({ kind: "Reply", target: "agent" }));
+
+			assert.include(body, "[The agent is still working; this may not be its final message.]");
+			assert.include(body, "[The latest prompt has no reply yet; this is the one before it.]");
+			assert.isTrue(body.endsWith("first part"));
+		}));
+
+	it.effect("cuts a reply to the output limit, keeping its end and naming the session file", () =>
+		Effect.gen(function* () {
+			const long = `${"x".repeat(200_000)}\nBLOCKED: need the token`;
+			const files = fakeSessionFiles(sessionLine("assistant", long), {});
+
+			const { run } = yield* setupScripted({ resume: [resumeJson(piRecord("one"))], files: files.service });
+			const body = textOf(yield* run({ kind: "Reply", target: "agent" }));
+
+			assert.include(body, "of the reply;");
+			assert.include(body, `the session file ${files.file} has all of it]`);
+			assert.isTrue(body.endsWith("BLOCKED: need the token"));
+			assert.isBelow(Buffer.byteLength(body), 60 * 1024);
+		}));
+
+	it.effect("reports a last message that failed with no text", () =>
+		Effect.gen(function* () {
+			const failed = JSON.stringify({
+				type: "message",
+				timestamp: "2026-12-09T22:06:00.000Z",
+				message: { role: "assistant", content: [], stopReason: "error", errorMessage: "429 rate limit" },
+			});
+
+			const files = fakeSessionFiles([sessionLine("user", "go"), failed].join("\n"));
+			const { run } = yield* setupScripted({ resume: [resumeJson(piRecord("one"))], files: files.service });
+			const result = yield* run({ kind: "Reply", target: "agent" });
+
+			assert.include(textOf(result), "The agent's last message ended with error: 429 rate limit, and has no text.");
+			assert.strictEqual(result.details.stopReason, "error");
 		}));
 });

@@ -14,6 +14,7 @@ describe("rexParameters", () => {
 		assert.isTrue(Value.Check(rexParameters, { action: "move", block: "A2", anchor: "A1", placement: "below" }));
 		assert.isTrue(Value.Check(rexParameters, { action: "close", block: "A1", tab: true, force: true }));
 		assert.isTrue(Value.Check(rexParameters, { action: "watch", blocks: ["A1", "A2"] }));
+		assert.isTrue(Value.Check(rexParameters, { action: "reply", block: "A1" }));
 
 		assert.isTrue(
 			Value.Check(rexParameters, { action: "open", command: "pi", prompt: "Go", startTimeout: 30, watch: true }),
@@ -40,5 +41,7 @@ describe("rexParameters", () => {
 		assert.include(properties.block?.description, "watch");
 		assert.include(properties.lines?.description, "watch");
 		assert.include(properties.timeout?.description, "the total seconds to watch");
+		assert.include(properties.action?.description, "reply: the last message of the Pi agent in a pane");
+		assert.include(properties.block?.description, "reply");
 	});
 });

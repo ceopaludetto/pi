@@ -24,12 +24,14 @@ export const specification = defineSpecification({
 				"tabs with move, and close a tab with close and tab: true (it refuses a tab that holds other panes ",
 				"unless force: true, and always the tab of this Pi). To supervise agents in the background, use ",
 				"watch with block or blocks: it returns at once, and when a pane's agent is done, blocked, errored or ",
-				"stalled, its last screen lines arrive as a rex-watch message. Use bash for commands whose output you ",
-				"only need once.",
+				"stalled, its last reply (its screen lines when there is none to read) arrives as a rex-watch message. ",
+				"Panes are narrow and their screens hold the agent's footer: to read what a Pi agent said last, such as ",
+				"its final DONE or BLOCKED message, use reply, which returns the whole message from its session. List ",
+				"shows the tab of each pane. Use bash for commands whose output you only need once.",
 			].join(""),
 			promptSnippet: [
-				"Open, read, type into, wait on, watch, move, rename, focus and close Rex tabs and panes; start and ",
-				"drive other agents (pi) in them.",
+				"Open, read, type into, wait on, watch, move, rename, focus and close Rex tabs and panes; read the last ",
+				"reply of agents (pi) in them; start and drive them.",
 			].join(""),
 			promptGuidelines: [
 				[
@@ -51,6 +53,11 @@ export const specification = defineSpecification({
 					"thread stays free; watch several panes at once with rex watch with blocks.",
 				].join(""),
 				"Do not poll panes that rex watch is watching; each result arrives as a rex-watch message.",
+				[
+					"Use rex reply, not rex read, for what a pi agent in a pane said last, such as its final DONE or ",
+					"BLOCKED message: it returns the whole message, not the cut screen with the agent's footer. Use ",
+					"rex read for what is on the screen.",
+				].join(""),
 				[
 					"Close a tab with rex close and tab: true after the panes in it are finished; do not pass force ",
 					"for a tab whose panes still run work.",

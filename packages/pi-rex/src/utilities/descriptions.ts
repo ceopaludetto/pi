@@ -1,8 +1,10 @@
-import type { AgentStatus, Condition, Listener, Ports } from "./types";
+import type { AgentState, AgentStatus, Condition, LastReply, Listener, Ports } from "./types";
 
 import { absurd } from "effect/Function";
 
 import { formatDuration } from "./duration";
+import { cutReplyNote, lastLines } from "./output";
+import { DEFAULT_TAB_LABEL_PATTERN } from "~/configuration/settings";
 
 /** `<block> <elapsed> · <block> <elapsed>`, one entry per watch. */
 export function describeWatches(watches: readonly { block: string; startedAt: number }[], now: number): string {
@@ -39,6 +41,47 @@ export function describeStatus(status: AgentStatus | undefined): string {
 	const message = status.message === undefined || status.message === "" ? "" : `: ${status.message}`;
 
 	return `${who}${status.state}${why}${message}`;
+}
+
+/**
+ * How `list` shows a pane's tab: ` [tab "name"]`, or nothing for a tab nobody named (Rex calls it "Window" and the
+ * end of its id) and for a tab named like the pane, which is how `open` names them.
+ */
+export function describeTab(tab: string | undefined, paneLabel: string): string {
+	if (tab === undefined || tab === paneLabel || DEFAULT_TAB_LABEL_PATTERN.test(tab))
+		return "";
+
+	return ` [tab "${tab}"]`;
+}
+
+/**
+ * An agent's last reply as `reply` and the watch report give it: the text, cut to Pi's output limit with the session
+ * `file` named when it is longer, after a note for each thing that makes it less than the answer to the last prompt.
+ */
+export function describeLastReply(reply: LastReply, file: string, state: AgentState | undefined): string {
+	const notes: string[] = [];
+
+	if (state === "working")
+		notes.push("The agent is still working; this may not be its final message.");
+
+	if (reply.kind === "Failed") {
+		const why = reply.errorMessage === undefined ? "" : `: ${reply.errorMessage}`;
+
+		notes.push(`The agent's last message ended with ${reply.stopReason}${why}, and has no text.`);
+
+		return notes.map((note) => `[${note}]`).join("\n");
+	}
+
+	if (reply.promptPending)
+		notes.push("The latest prompt has no reply yet; this is the one before it.");
+
+	if (reply.stopReason === "error" || reply.stopReason === "aborted")
+		notes.push(`This reply ended with ${reply.stopReason}.`);
+
+	const shown = lastLines(reply.text, Number.MAX_SAFE_INTEGER);
+	const head = notes.map((note) => `[${note}]\n`).join("");
+
+	return head + cutReplyNote(shown, file) + shown.text;
 }
 
 /** The listeners that satisfy `port`: every one for "any", else those on that port at any address. */

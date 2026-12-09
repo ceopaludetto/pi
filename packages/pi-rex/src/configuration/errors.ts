@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 
 import { COMMAND_TIMEOUT_MILLISECONDS } from "./settings";
 
-type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close" | "reply";
 
 function describePanes(panes: readonly Pane[]): string {
 	return panes.length === 0 ? "none" : panes.map((pane) => `${pane.label || "(no label)"} ${pane.block}`).join(", ");
@@ -117,9 +117,9 @@ export class AmbiguousPane extends Data.TaggedError("AmbiguousPane")<{
 	}
 }
 
-/** Pi typing into, renaming or closing its own pane would cut off the session doing it. */
+/** Pi typing into, renaming, closing or reading the reply of its own pane would cut off or loop its session. */
 export class OwnPane extends Data.TaggedError("OwnPane")<{
-	readonly action: "send" | "rename" | "close" | "move";
+	readonly action: "send" | "rename" | "close" | "move" | "reply";
 	readonly block: string;
 }> {
 	public override get message() {
@@ -127,6 +127,81 @@ export class OwnPane extends Data.TaggedError("OwnPane")<{
 			`rex ${this.action}: ${this.block} is this Pi's own pane;`,
 			` ${this.action} reaches every pane but this one.`,
 		].join("");
+	}
+}
+
+/** `reply` found no Pi session in the pane: Pi has not reported one to Rex. */
+export class NoSessionReported extends Data.TaggedError("NoSessionReported")<{
+	readonly label: string;
+	readonly block: string;
+	/** The programs that did report a resume command, none for an empty pane. */
+	readonly programs: readonly string[];
+}> {
+	public override get message() {
+		const others = this.programs.length === 0 ? "" : ` (it reported: ${this.programs.join(", ")})`;
+
+		return [
+			`rex reply: "${this.label}" (${this.block}) has reported no Pi session to Rex${others}. Pi is not running `,
+			"in it, it has no messages yet (Pi reports its session after the first message), or the pane runs ",
+			"another program. Read its screen instead.",
+		].join("");
+	}
+}
+
+/** `reply` found several Pi sessions in the pane and cannot tell which one the agent in front uses. */
+export class SeveralSessions extends Data.TaggedError("SeveralSessions")<{
+	readonly label: string;
+	readonly block: string;
+	readonly sessions: readonly string[];
+}> {
+	public override get message() {
+		return [
+			`rex reply: "${this.label}" (${this.block}) reported ${this.sessions.length} Pi sessions `,
+			`(${this.sessions.join(", ")}) and none is marked as the one to resume. Read its screen instead.`,
+		].join("");
+	}
+}
+
+/** No session file matches the session a pane reported, or several do. */
+export class SessionNotFound extends Data.TaggedError("SessionNotFound")<{
+	readonly session: string;
+	readonly searched: readonly string[];
+	readonly matches: readonly string[];
+}> {
+	public override get message() {
+		if (this.matches.length > 1) {
+			return [
+				`rex reply: session ${this.session} matches ${this.matches.length} files (${this.matches.join(", ")}), `,
+				"so it is not clear which one the pane uses.",
+			].join("");
+		}
+
+		return [
+			`rex reply: no file for session ${this.session} (searched: ${this.searched.join(", ")}). The Rex server may `,
+			"run on another machine, where the session file lives; copy it with `rex cp` and read it.",
+		].join("");
+	}
+}
+
+/** A session file exists but cannot be read. */
+export class SessionUnreadable extends Data.TaggedError("SessionUnreadable")<{
+	readonly path: string;
+	readonly reason: string;
+	/** The system error code, such as ENOENT. */
+	readonly code: string | undefined;
+}> {
+	public override get message() {
+		return `rex reply: cannot read ${this.path}: ${this.reason}`;
+	}
+}
+
+/** The session has no message from the agent yet. */
+export class NoReplyYet extends Data.TaggedError("NoReplyYet")<{
+	readonly label: string;
+	readonly file: string;
+}> {
+	public override get message() {
+		return `rex reply: the session of "${this.label}" (${this.file}) holds no reply from its agent yet.`;
 	}
 }
 

@@ -7,7 +7,9 @@ import {
 	panesOf,
 	portsOf,
 	processOf,
+	resumeRecordsOf,
 	statusOf,
+	tabsOf,
 	windowBlocksOf,
 	windowOf,
 } from "~/utilities/decoders";
@@ -46,6 +48,52 @@ describe("windowBlocksOf", () => {
 	it("is undefined for a block in no window, or output that does not decode", () => {
 		assert.isUndefined(windowBlocksOf(view, "block:gone"));
 		assert.isUndefined(windowBlocksOf("not json", "block:a"));
+	});
+});
+
+describe("tabsOf", () => {
+	it("maps each window to its label, leaving out windows without one", () => {
+		const view = JSON.stringify({
+			windows: [
+				{ window_id: "window:one", label: "Wave 1 · Supervisor", layers: [] },
+				{ window_id: "window:two", layers: [] },
+			],
+		});
+
+		assert.deepStrictEqual([...tabsOf(view)], [["window:one", "Wave 1 · Supervisor"]]);
+	});
+
+	it("is empty for output that does not decode", () => {
+		assert.strictEqual(tabsOf("not json").size, 0);
+	});
+});
+
+describe("resumeRecordsOf", () => {
+	const output = JSON.stringify({
+		records: [
+			{
+				owner: { pid: 7, name: "node" },
+				program: "pi",
+				cwd: "/private/tmp",
+				chosen: true,
+				trusted: true,
+				command: ["pi", "--session", "rebuilt"],
+				reported_command: ["pi", "--session", "reported"],
+			},
+			{ program: "claude", command: ["claude"] },
+		],
+	});
+
+	it("decodes the records, preferring the command the program reported", () => {
+		assert.deepStrictEqual(Result.getOrThrow(resumeRecordsOf(output)), [
+			{ program: "pi", command: ["pi", "--session", "reported"], chosen: true, workingDirectory: "/private/tmp" },
+			{ program: "claude", command: ["claude"], chosen: false, workingDirectory: undefined },
+		]);
+	});
+
+	it("is empty with no records, a failure for output that does not decode", () => {
+		assert.deepStrictEqual(Result.getOrThrow(resumeRecordsOf(`{"records":[]}`)), []);
+		assert.isTrue(Result.isFailure(resumeRecordsOf("nope")));
 	});
 });
 

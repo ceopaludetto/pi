@@ -380,6 +380,9 @@ describe("parseRequest: wait, send with wait, watch and the herdr-parity actions
 		assert.deepStrictEqual(parsed({ action: "focus", block: "a" }), { kind: "Focus", target: "a" });
 		assert.deepStrictEqual(parsed({ action: "status", block: "a" }), { kind: "Status", target: "a" });
 		assert.deepStrictEqual(parsed({ action: "list" }), { kind: "List" });
+		assert.deepStrictEqual(parsed({ action: "reply", block: "a" }), { kind: "Reply", target: "a" });
+		assert.include(reason({ action: "reply" }), "block is required");
+		assert.include(reason({ action: "reply", block: "a", lines: 5 }), "lines not used by reply");
 		assert.include(reason({ action: "list", block: "a" }), "not used by list");
 	});
 });

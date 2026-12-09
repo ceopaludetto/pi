@@ -24,4 +24,13 @@ describe("specification", () => {
 		assert.include(promptGuidelines.join(" "), "force");
 		assert.strictEqual(specification.tools.rex.executionMode, "sequential");
 	});
+
+	it("tells the model to use reply, not read, for what an agent said last, and that list shows tabs", () => {
+		const { description, promptGuidelines } = specification.tools.rex;
+
+		assert.include(description, "to read what a Pi agent said last");
+		assert.include(description, "use reply");
+		assert.include(description, "List shows the tab of each pane");
+		assert.include(promptGuidelines.join(" "), "Use rex reply, not rex read");
+	});
 });
