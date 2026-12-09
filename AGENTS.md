@@ -17,8 +17,8 @@
 - This repository uses [Vite+](https://viteplus.dev) (`vp`) as its unified toolchain for building (`vp pack`), testing (`vp test`), and running tasks (`vp run`). There is no more tsdown, turbo, or rstest.
 - Build and test configuration lives in each package's `vite.config.ts` (`pack` and `test` blocks). Do not add `tsdown.config.ts`, `rstest.config.ts`, or `vitest.config.ts`.
 - Tests use Vitest through Vite+. Import test helpers from `vite-plus/test` instead of `@rstest/core` or `vitest`.
-- `vp` is provided by mise. Always run commands through mise, e.g. `mise exec -- pnpm run lint`, `mise exec -- vp run -r build`, `mise exec -- vp run -r test`.
-- ESLint owns formatting through `eslint.config.mjs`. Use `mise exec -- pnpm run lint:fix` to format and `mise exec -- pnpm run lint` to validate. Do not use `vp fmt` or `vp check --fix`; their formatter does not follow this repository's ESLint stylistic rules.
+- The environment (Node, pnpm) is provided by devenv, and `vp` comes from the workspace devDependency. Always run commands through devenv, e.g. `devenv shell -- pnpm run lint`, `devenv shell -- vp run -r build`, `devenv shell -- vp run -r test`.
+- ESLint owns formatting through `eslint.config.mjs`. Use `devenv shell -- pnpm run lint:fix` to format and `devenv shell -- pnpm run lint` to validate. Do not use `vp fmt` or `vp check --fix`; their formatter does not follow this repository's ESLint stylistic rules.
 
 ## Publishing New Packages: Pre-trust Bootstrap
 
@@ -27,8 +27,8 @@ This repository uses Changesets and npm trusted publishing (OIDC) through `.gith
 Before merging a new package's version PR:
 
 1. Confirm the package's exact name from its `package.json` and that it is intended to be public. Do not bootstrap private workspace packages.
-2. Use npm 11.15.0 or later (`npm trust` requires it), log in locally with `mise exec -- npm login`, and enable account-level 2FA.
-3. Check whether the package already exists with `mise exec -- npm view <package-name> version`. A 404 can also mean an authentication or permission problem; confirm the name and account before treating it as a new package.
+2. Use npm 11.15.0 or later (`npm trust` requires it), log in locally with `devenv shell -- npm login`, and enable account-level 2FA.
+3. Check whether the package already exists with `devenv shell -- npm view <package-name> version`. A 404 can also mean an authentication or permission problem; confirm the name and account before treating it as a new package.
 4. For a missing package, publish a minimal placeholder from a temporary directory, then authorize this repository's release workflow:
 
 ```sh
@@ -38,12 +38,12 @@ placeholder_directory="$(mktemp -d)"
 printf '{"name":"%s","version":"0.0.0-trust-setup","description":"Temporary trusted publishing bootstrap","files":["package.json"]}\n' \
   "$package_name" > "$placeholder_directory/package.json"
 
-mise exec -- npm publish "$placeholder_directory" \
+devenv shell -- npm publish "$placeholder_directory" \
   --access public \
   --tag temp \
   --provenance=false
 
-mise exec -- npm trust github "$package_name" \
+devenv shell -- npm trust github "$package_name" \
   --repo ceopaludetto/pi \
   --file release.yml \
   --allow-publish
@@ -52,8 +52,8 @@ mise exec -- npm trust github "$package_name" \
 Replace `package_name` with the real package name. The placeholder is a public registry publication, not a dry run. It does not contain implementation code or change the repository's package version. The `temp` tag keeps the bootstrap release separate from the intended `latest` release; provenance is disabled only for this local placeholder.
 
 5. Complete npm's browser/2FA approvals for publishing and trust configuration. Login alone may not authorize these operations. Use an interactive terminal; an agent needs explicit permission to publish and must wait for the maintainer's approval, never bypass 2FA.
-6. For an existing package, skip the placeholder and inspect `mise exec -- npm trust list "$package_name"`. Create trust only if absent; do not overwrite or revoke existing trust without checking its configuration and obtaining approval.
-7. Merge the version PR, or rerun the failed release job if it already merged. CI publishes the real version through OIDC. Verify the workflow logs and `mise exec -- npm view "$package_name" dist-tags --json --prefer-online`; `latest` should point to the real release. Registry visibility may lag behind a successful publish.
+6. For an existing package, skip the placeholder and inspect `devenv shell -- npm trust list "$package_name"`. Create trust only if absent; do not overwrite or revoke existing trust without checking its configuration and obtaining approval.
+7. Merge the version PR, or rerun the failed release job if it already merged. CI publishes the real version through OIDC. Verify the workflow logs and `devenv shell -- npm view "$package_name" dist-tags --json --prefer-online`; `latest` should point to the real release. Registry visibility may lag behind a successful publish.
 
 Keep `id-token: write` in the release workflow. The trusted publisher must match `ceopaludetto/pi` and the filename `release.yml` exactly (not the full workflow path). Keep each package's `repository.url` pointing to this repository. If the workflow is renamed, update package trust configurations as well.
 

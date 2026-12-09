@@ -26,11 +26,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Mise
-        uses: jdx/mise-action@v4
+      - name: Setup Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: Setup Cachix
+        uses: cachix/cachix-action@v16
+        with:
+          name: devenv
+
+      - name: Install devenv
+        run: nix profile add nixpkgs#devenv
 
       - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
+        run: devenv shell -- pnpm install --frozen-lockfile
 
       - name: Cache Vite Task
         uses: actions/cache@v5
@@ -41,13 +49,13 @@ jobs:
             ${{ runner.os }}-vite-task-
 
       - name: Build
-        run: mise exec -- vp run -r build
+        run: devenv shell -- vp run -r build
 
       - name: Create Release or Version PR
         uses: changesets/action@v1
         with:
-          version: pnpm run changeset:version
-          publish: pnpm run changeset:publish
+          version: devenv shell -- pnpm run changeset:version
+          publish: devenv shell -- pnpm run changeset:publish
 
           commit: "chore: version packages"
           title: Version packages
