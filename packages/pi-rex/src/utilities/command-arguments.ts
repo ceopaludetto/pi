@@ -1,0 +1,119 @@
+import type { Here, Inherited, Input, OpenRequest } from "./types";
+
+import { absurd } from "effect/Function";
+
+import { FLOAT_BOUNDS, SHELL_FLAVOR } from "~/configuration/settings";
+
+/**
+ * Arguments for `open`. A command runs in `shell` and the terminal stays open after it exits.
+ * Tabs and splits use `rex run`; a float, which `rex run` cannot make, calls `session.new_layer` over `window`
+ * (Pi's, from `windowOf`), or over the active window when that is undefined.
+ * Both print JSON with `block_ids`, which `openedBlock` reads.
+ */
+export function openArguments(
+	request: OpenRequest,
+	here: Here,
+	shell: string,
+	window: string | undefined,
+	inherited: Inherited = {},
+): readonly string[] {
+	const { program } = request;
+	const variables = Object.entries(inherited);
+
+	switch (request.placement) {
+		case "float": {
+			// JSON.stringify drops undefined properties, so an absent window or environment leaves no key behind.
+			const environment = variables.length === 0 ? undefined : Object.fromEntries(variables);
+
+			const options = program.kind === "Shell"
+				? { cwd: request.cwd, command: [shell], env: environment }
+				: {
+						env: environment,
+						cwd: request.cwd,
+						command: [shell, "-c", program.command],
+						interactive: true,
+						exit: { on_completion: false },
+					};
+
+			const call = {
+				window_id: window,
+				bounds: FLOAT_BOUNDS,
+				focus: request.focus,
+				layout: { block: { flavor: SHELL_FLAVOR, label: request.label, options } },
+			};
+
+			return ["api", "call", "-s", here.session, "session.new_layer", JSON.stringify(call)];
+		}
+
+		case "tab":
+		case "right":
+		case "below": {
+			const where = request.placement === "tab"
+				? ["-s", here.session]
+				: ["--split", request.placement, "-b", here.block];
+
+			const run = program.kind === "Shell"
+				? ["--", shell]
+				: ["--interactive", "--keep-open", "--", shell, "-c", program.command];
+
+			const environmentArguments = variables.flatMap(([name, value]) => ["--env", `${name}=${value}`]);
+
+			return [
+				"run",
+				"--json",
+				`--focus=${request.focus}`,
+				"--label",
+				request.label,
+				"-c",
+				request.cwd,
+				...environmentArguments,
+				...where,
+				...run,
+			];
+		}
+
+		default:
+			return absurd(request.placement);
+	}
+}
+
+/** `rex api call` arguments for the session view `windowOf` reads. */
+export function viewArguments(here: Here): readonly string[] {
+	return ["api", "call", "-s", here.session, "session.view"];
+}
+
+/**
+ * `rex capture` arguments. `block` must be a resolved, non-empty block id: the CLI reads an empty `-b` as
+ * "the focused block", which may be the user's.
+ */
+export function captureArguments(block: string): readonly string[] {
+	return ["capture", "-b", block, "--trim", "--unwrap"];
+}
+
+/** `rex send` or `rex send-key` arguments; `--` keeps text starting with "-" from reading as a flag. */
+export function sendArguments(block: string, input: Input): readonly string[] {
+	return input.kind === "Text"
+		? ["send", "-b", block, "--", input.text]
+		: ["send-key", "-b", block, "--", ...input.keys];
+}
+
+export function closeArguments(block: string): readonly string[] {
+	return ["block", "close", block];
+}
+
+export function renameArguments(block: string, label: string): readonly string[] {
+	return ["block", "rename", block, label];
+}
+
+export function focusArguments(block: string): readonly string[] {
+	return ["focus", block];
+}
+
+export function listArguments(here: Here): readonly string[] {
+	return ["block", "ls", "-s", here.session, "--json"];
+}
+
+/** `rex block call` arguments for a terminal method that takes no arguments. */
+export function callArguments(block: string, method: "program_status" | "process" | "ports"): readonly string[] {
+	return ["block", "call", "-b", block, method];
+}

@@ -1,0 +1,607 @@
+import type { Settle, TerminalEnvironment, TerminalRequest } from "~/utilities/types";
+
+import { assert, describe, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+
+import {
+	AmbiguousPane,
+	LabelTaken,
+	NoSuchPane,
+	NotInRex,
+	OpenUncertain,
+	OwnPane,
+	PromptStalled,
+	RexFailed,
+	WaitTimedOut,
+} from "~/configuration/errors";
+import { SETTLED_STATES } from "~/configuration/settings";
+import { RexCommandLine } from "~/services/command-line";
+import { Terminals } from "~/services/terminals";
+import { environmentFrom } from "~/utilities/environment";
+
+const environment: TerminalEnvironment = {
+	here: { session: "session:s", block: "block:pi" },
+	shell: "/bin/zsh",
+	inherited: {},
+};
+
+function textOf(result: { readonly content: readonly { readonly type: string }[] }) {
+	return result.content.map((block) => ("text" in block ? String(block.text) : "")).join("");
+}
+
+/** The typed failure `exit` ended with; throws when it succeeded or died. */
+function failure<Success, Failure>(exit: Exit.Exit<Success, Failure>): Failure {
+	if (Exit.isSuccess(exit))
+		throw new Error("succeeded");
+
+	return Option.getOrThrowWith(Cause.findErrorOption(exit.cause), () => new Error("not a typed failure"));
+}
+
+type Calls = Ref.Ref<readonly (readonly string[])[]>;
+
+/** A command line that records each call and answers by subcommand; `close` fails as not found for `missing`. */
+function fakeCommandLine(calls: Calls, missing: ReadonlySet<string> = new Set()) {
+	return RexCommandLine.of({
+		run: (commandArguments) =>
+			Effect.gen(function* () {
+				yield* Ref.update(calls, (all) => [...all, commandArguments]);
+
+				const [command = ""] = commandArguments;
+
+				switch (command) {
+					case "run":
+						return `{"window_id":"window:w","block_ids":["block:new"],"revision":1}`;
+
+					case "api":
+						return commandArguments[4] === "session.view"
+							? `{"windows":[{"window_id":"window:pi","layers":[{"blocks":[{"block_id":"block:pi"}]}]}]}`
+							: `{"layer_id":"layer:l","block_ids":["block:float"],"revision":1}`;
+
+					case "capture":
+						return "one\ntwo\nthree\n";
+
+					case "block":
+						if (commandArguments[1] === "ls") {
+							return JSON.stringify({
+								blocks: [
+									{ block_id: "block:pi", label: "shell", creator_name: "com.superlogical.terminal" },
+									{ block_id: "block:aaaa7460d8", label: "logs", creator_name: "com.superlogical.terminal" },
+									{ block_id: "block:bbbb7460d8", label: "logs2", creator_name: "com.superlogical.terminal" },
+								],
+							});
+						}
+
+						if (missing.has(commandArguments[2] ?? ""))
+							return yield* new RexFailed({ commandArguments, code: 3, standardError: "not found", killed: false });
+
+						return "";
+
+					default:
+						return "";
+				}
+			}),
+	});
+}
+
+function setup(options: { readonly environment?: TerminalEnvironment; readonly missing?: ReadonlySet<string> } = {}) {
+	return Effect.gen(function* () {
+		const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
+		const commandLine = fakeCommandLine(calls, options.missing);
+		const terminals = yield* Terminals.make(commandLine, options.environment ?? environment);
+
+		return { calls, run: terminals.run };
+	});
+}
+
+const open: TerminalRequest = {
+	kind: "Open",
+	program: { kind: "Shell" },
+	cwd: "/repo",
+	label: "dev",
+	placement: "tab",
+	focus: false,
+};
+
+describe("Terminals", () => {
+	it.effect("tracks an opened terminal by label for send and close", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+
+			yield* run(open);
+
+			yield* run({
+				kind: "Send",
+				target: "dev",
+				inputs: [{ kind: "Text", text: "ls" }, { kind: "Keys", keys: ["enter"] }],
+				settle: undefined,
+			});
+
+			const closed = yield* run({ kind: "Close", target: "dev" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).slice(1), [
+				["send", "-b", "block:new", "--", "ls"],
+				["send-key", "-b", "block:new", "--", "enter"],
+				["block", "close", "block:new"],
+			]);
+
+			assert.deepStrictEqual(closed.content, [{ type: "text", text: `Closed "dev".` }]);
+
+			// Closed terminals leave the registry, so the label no longer resolves.
+			assert.instanceOf(failure(yield* Effect.exit(run({ kind: "Close", target: "dev" }))), NoSuchPane);
+		}));
+
+	it.effect("refuses send, rename and close on Pi's own pane, by label or id", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+
+			const requests: readonly TerminalRequest[] = [
+				{ kind: "Send", target: "shell", inputs: [{ kind: "Text", text: "exit" }], settle: undefined },
+				{ kind: "Rename", target: "block:pi", label: "x" },
+				{ kind: "Close", target: "pi" },
+			];
+
+			for (const request of requests)
+				assert.instanceOf(failure(yield* Effect.exit(run(request))), OwnPane);
+
+			const changed = (yield* Ref.get(calls)).some(
+				(entry) => entry[0] === "send" || entry[1] === "close" || entry[1] === "rename",
+			);
+
+			assert.isFalse(changed);
+		}));
+
+	it.effect("reaches a pane it did not open by label or id ending, as the rex CLI does", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+
+			yield* run({ kind: "Close", target: "logs" });
+			yield* run({ kind: "Close", target: "block:aaaa7460d8" });
+			yield* run({ kind: "Read", target: "a7460d8", lines: 1 });
+
+			const touched = (yield* Ref.get(calls)).filter((entry) => entry[0] !== "block" || entry[1] !== "ls");
+
+			assert.deepStrictEqual(touched, [
+				["block", "close", "block:aaaa7460d8"],
+				["block", "close", "block:aaaa7460d8"],
+				["capture", "-b", "block:aaaa7460d8", "--trim", "--unwrap"],
+			]);
+		}));
+
+	it.effect("names the session's panes when a target matches none, and asks for a full id for several", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup();
+			const none = failure(yield* Effect.exit(run({ kind: "Read", target: "nope", lines: 1 })));
+
+			assert.instanceOf(none, NoSuchPane);
+			assert.include(none.message, "logs block:aaaa7460d8");
+			assert.instanceOf(failure(yield* Effect.exit(run({ kind: "Close", target: "7460d8" }))), AmbiguousPane);
+		}));
+
+	it.effect("passes a full block id from another session through", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const identifier = "block:01a25266-f033-776a-a856-a16d7c7460d8";
+
+			yield* run({ kind: "Close", target: identifier });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1), ["block", "close", identifier]);
+		}));
+
+	it.effect("floats over Pi's window, then tracks the float like any terminal", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const opened = yield* run({ ...open, placement: "float" });
+
+			assert.deepStrictEqual(opened.details, { block: "block:float", label: "dev", placement: "float" });
+
+			yield* run({ kind: "Close", target: "dev" });
+
+			const all = yield* Ref.get(calls);
+
+			assert.deepStrictEqual(all[0], ["api", "call", "-s", "session:s", "session.view"]);
+			assert.include(all[1]?.[5] ?? "", `"window_id":"window:pi"`);
+			assert.deepStrictEqual(all[2], ["block", "close", "block:float"]);
+		}));
+
+	it.effect("rejects a second terminal with a taken label", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup();
+
+			yield* run(open);
+
+			assert.instanceOf(failure(yield* Effect.exit(run(open))), LabelTaken);
+		}));
+
+	it.effect("reports a terminal closed elsewhere as already closed, and forgets it", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup({ missing: new Set(["block:new"]) });
+
+			yield* run(open);
+
+			const closed = yield* run({ kind: "Close", target: "dev" });
+
+			assert.deepStrictEqual(closed.content, [{ type: "text", text: `"dev" was already closed.` }]);
+		}));
+
+	it.effect("cannot open outside a Rex terminal", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup({ environment: environmentFrom({ SHELL: "/bin/zsh" }) });
+
+			assert.instanceOf(failure(yield* Effect.exit(run(open))), NotInRex);
+			assert.deepStrictEqual(yield* Ref.get(calls), []);
+		}));
+
+	it.effect("tells what was opened and where", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup();
+			const opened = yield* run({ ...open, placement: "right", focus: true });
+
+			assert.strictEqual(
+				textOf(opened),
+				`Opened pane (right) "dev" (block:new) in /repo, focused. Pass block "dev" to read, send or close.`,
+			);
+		}));
+
+	it.effect("reports a terminal that rex run opened without printing its block id", () =>
+		Effect.gen(function* () {
+			const terminals = yield* Terminals.make(
+				RexCommandLine.of({ run: () => Effect.succeed("not json") }),
+				environment,
+			);
+
+			assert.instanceOf(failure(yield* Effect.exit(terminals.run(open))), OpenUncertain);
+		}));
+});
+
+const timing = { pollMilliseconds: 1, stallMilliseconds: 40 };
+
+/** Answers for the calls a wait polls; each queue repeats its last answer once drained. */
+type Script = {
+	readonly status?: string[];
+	/** `MISSING` answers as a terminal that no longer exists. */
+	readonly process?: string[];
+	readonly screen?: string[];
+	readonly ports?: string[];
+};
+
+const MISSING = "missing";
+
+function next(queue: string[] | undefined, fallback: string): string {
+	return (queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0]) ?? fallback;
+}
+
+function statusJson(state: string, at: number, message?: string) {
+	return JSON.stringify({ records: [{ state, updated_at: new Date(at).toISOString(), app: "pi", msg: message }] });
+}
+
+function scriptedCommandLine(calls: Calls, script: Script) {
+	let opened = 0;
+
+	return RexCommandLine.of({
+		run: (commandArguments) =>
+			Effect.gen(function* () {
+				yield* Ref.update(calls, (all) => [...all, commandArguments]);
+
+				const [command = "", sub = ""] = commandArguments;
+
+				if (command === "run")
+					return `{"block_ids":["block:${opened++ === 0 ? "new" : `new${opened}`}"]}`;
+
+				if (command === "capture")
+					return next(script.screen, "line\n");
+
+				if (command === "block" && sub === "call") {
+					if (commandArguments[4] === "program_status")
+						return next(script.status, `{"records":[]}`);
+
+					if (commandArguments[4] === "ports")
+						return next(script.ports, `{"status":"ok","ports":[]}`);
+
+					const answer = next(script.process, `{"last_exit":null}`);
+
+					if (answer === MISSING)
+						return yield* new RexFailed({ commandArguments, code: 3, standardError: "not found", killed: false });
+
+					return answer;
+				}
+
+				if (command === "block" && sub === "ls") {
+					return JSON.stringify({
+						blocks: [
+							{ block_id: "block:pi", label: "shell", creator_name: "com.superlogical.terminal" },
+							{ block_id: "block:new", label: "pi", creator_name: "com.superlogical.terminal" },
+						],
+					});
+				}
+
+				return "";
+			}),
+	});
+}
+
+function setupScripted(script: Script = {}) {
+	return Effect.gen(function* () {
+		const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
+		const terminals = yield* Terminals.make(scriptedCommandLine(calls, script), environment, timing);
+
+		yield* terminals.run({
+			kind: "Open",
+			program: { kind: "Command", command: "pi" },
+			cwd: "/r",
+			label: "agent",
+			placement: "right",
+			focus: false,
+		});
+
+		return { calls, run: terminals.run };
+	});
+}
+
+function prompt(settle: Settle = { states: SETTLED_STATES, timeoutMilliseconds: 2000 }): TerminalRequest {
+	return {
+		kind: "Send",
+		target: "agent",
+		inputs: [{ kind: "Text", text: "do it" }, { kind: "Keys", keys: ["enter"] }],
+		settle,
+	};
+}
+
+describe("send with wait", () => {
+	it.live("returns once the agent went working and then settled, with its screen", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setupScripted({
+				status: [
+					statusJson("idle", 1000),
+					statusJson("idle", 1000),
+					statusJson("working", 2000),
+					statusJson("done", 3000, "fixed"),
+				],
+				screen: ["answer\n"],
+			});
+
+			const result = yield* run(prompt());
+
+			assert.include(textOf(result), `"agent" settled: pi done: fixed`);
+			assert.include(textOf(result), "answer");
+
+			const sent = (yield* Ref.get(calls)).filter((entry) => entry[0] === "send" || entry[0] === "send-key");
+
+			assert.deepStrictEqual(sent, [
+				["send", "-b", "block:new", "--", "do it"],
+				["send-key", "-b", "block:new", "--", "enter"],
+			]);
+		}));
+
+	it.live("reports a stall, not success, when the status never moves past the one before the input", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ status: [statusJson("done", 1000)] });
+
+			assert.instanceOf(failure(yield* Effect.exit(run(prompt()))), PromptStalled);
+		}));
+
+	it.live("times out while the agent keeps working", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ status: [statusJson("idle", 1000), statusJson("working", 2000)] });
+			const error = failure(yield* Effect.exit(run(prompt({ states: SETTLED_STATES, timeoutMilliseconds: 60 }))));
+
+			assert.instanceOf(error, WaitTimedOut);
+			assert.include(error.message, "last: pi working");
+		}));
+});
+
+const waitOnExit: TerminalRequest = {
+	kind: "Wait",
+	target: "agent",
+	condition: { kind: "Exit" },
+	timeoutMilliseconds: 1000,
+};
+
+describe("wait", () => {
+	it.live("returns the exit status of the program", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({
+				process: [`{"last_exit":null}`, `{"last_exit":{"exit_code":2,"error":"exit status 2"}}`],
+			});
+
+			const result = yield* run(waitOnExit);
+
+			assert.include(textOf(result), `"agent" exited 2 (exit status 2).`);
+		}));
+
+	it.live("treats a terminal that closed as ended, and forgets it", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ process: [MISSING] });
+			const result = yield* run(waitOnExit);
+
+			assert.include(textOf(result), "closed");
+		}));
+
+	it.live("finds output already on screen or arriving later, and names the line", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ screen: ["booting\n", "booting\nready on :3000\n"] });
+
+			const result = yield* run({
+				kind: "Wait",
+				target: "agent",
+				condition: { kind: "Output", pattern: /ready/ },
+				timeoutMilliseconds: 1000,
+			});
+
+			assert.include(textOf(result), "ready on :3000");
+		}));
+
+	it.live("returns when the agent reaches a wanted state, and times out otherwise", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ status: [statusJson("working", 1), statusJson("blocked", 2)] });
+
+			const reached = yield* run({
+				kind: "Wait",
+				target: "agent",
+				condition: { kind: "State", states: ["blocked"] },
+				timeoutMilliseconds: 1000,
+			});
+
+			assert.include(textOf(reached), "is pi blocked");
+
+			const timedOut = yield* Effect.exit(
+				run({ kind: "Wait", target: "agent", condition: { kind: "State", states: ["done"] }, timeoutMilliseconds: 20 }),
+			);
+
+			assert.instanceOf(failure(timedOut), WaitTimedOut);
+		}));
+});
+
+function portsJson(status: string, ports: readonly number[]) {
+	return JSON.stringify({ status, ports: ports.map((port) => ({ port, address: "::", protocol: "tcp", pid: 7 })) });
+}
+
+describe("wait for a port", () => {
+	it.live("returns once the pane listens on the port, naming every listener", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({
+				ports: [portsJson("ok", []), portsJson("ok", [9229]), portsJson("ok", [9229, 4321])],
+			});
+
+			const result = yield* run({
+				kind: "Wait",
+				target: "agent",
+				condition: { kind: "Port", port: 4321 },
+				timeoutMilliseconds: 1000,
+			});
+
+			assert.include(textOf(result), `"agent" is listening on 9229 on ::, 4321 on ::.`);
+		}));
+
+	it.live("with any, returns on the first listener", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ ports: [portsJson("ok", []), portsJson("ok", [5173])] });
+
+			const result = yield* run({
+				kind: "Wait",
+				target: "agent",
+				condition: { kind: "Port", port: "any" },
+				timeoutMilliseconds: 1000,
+			});
+
+			assert.include(textOf(result), "listening on 5173 on ::");
+		}));
+
+	it.live("ends early when the program exits before listening", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ process: [`{"last_exit":{"exit_code":1,"error":"exit status 1"}}`] });
+
+			const result = yield* run({
+				kind: "Wait",
+				target: "agent",
+				condition: { kind: "Port", port: 4321 },
+				timeoutMilliseconds: 1000,
+			});
+
+			assert.include(textOf(result), `"agent" exited 1 (exit status 1) before listening on TCP port 4321`);
+		}));
+
+	it.live("with any, names the condition plainly when the program exits first", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ process: [`{"last_exit":{"exit_code":1,"error":"exit status 1"}}`] });
+
+			const result = yield* run({
+				kind: "Wait",
+				target: "agent",
+				condition: { kind: "Port", port: "any" },
+				timeoutMilliseconds: 1000,
+			});
+
+			assert.include(textOf(result), "before listening on any TCP port;");
+		}));
+
+	it.live("on timeout with a partial port list, says the port may be open", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ ports: [portsJson("partial", [9229])] });
+
+			const error = failure(yield* Effect.exit(
+				run({ kind: "Wait", target: "agent", condition: { kind: "Port", port: 4321 }, timeoutMilliseconds: 20 }),
+			));
+
+			assert.instanceOf(error, WaitTimedOut);
+
+			assert.include(
+				error.message,
+				"listening on 9229 on ::; Rex could not look at every process, so the port may be open",
+			);
+		}));
+
+	it.live("treats a pane that closed as ended", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ process: [MISSING] });
+
+			const result = yield* run({
+				kind: "Wait",
+				target: "agent",
+				condition: { kind: "Port", port: 4321 },
+				timeoutMilliseconds: 1000,
+			});
+
+			assert.include(textOf(result), "closed");
+		}));
+});
+
+describe("rename, focus, status, list", () => {
+	it.effect("renames an opened terminal, which then answers to the new label only", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setupScripted();
+
+			yield* run({ kind: "Rename", target: "agent", label: "reviewer" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1), ["block", "rename", "block:new", "reviewer"]);
+
+			yield* run({ kind: "Close", target: "reviewer" });
+		}));
+
+	it.effect("will not rename Pi's own pane, or onto a taken label", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted();
+
+			assert.instanceOf(failure(yield* Effect.exit(run({ kind: "Rename", target: "block:pi", label: "x" }))), OwnPane);
+
+			yield* run({ ...open, cwd: "/r", label: "other" });
+
+			assert.instanceOf(
+				failure(yield* Effect.exit(run({ kind: "Rename", target: "agent", label: "other" }))),
+				LabelTaken,
+			);
+		}));
+
+	it.effect("focuses a session pane by label", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setupScripted();
+
+			yield* run({ kind: "Focus", target: "shell" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1), ["focus", "block:pi"]);
+		}));
+
+	it.effect("reports status and the program", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({
+				status: [statusJson("working", 1, "Thinking")],
+				process: [`{"last_exit":null,"foreground":{"name":"node","argv0":"pi"}}`],
+			});
+
+			const result = yield* run({ kind: "Status", target: "agent" });
+
+			assert.strictEqual(textOf(result), `"agent" (block:new): pi working: Thinking; running pi.`);
+		}));
+
+	it.effect("lists the session's panes, marking this Pi and the ones it opened", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ status: [statusJson("idle", 1)] });
+			const text = textOf(yield* run({ kind: "List" }));
+
+			assert.include(text, "block:pi (this Pi)");
+			assert.include(text, "- agent block:new (opened here): pi idle");
+		}));
+});

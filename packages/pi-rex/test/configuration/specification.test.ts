@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest";
+
+import { specification } from "~/configuration/specification";
+
+describe("specification", () => {
+	it("declares one tool, rex, and the /background command", () => {
+		assert.deepStrictEqual(Object.keys(specification.tools), ["rex"]);
+		assert.deepStrictEqual(Object.keys(specification.commands), ["background"]);
+		assert.deepStrictEqual(specification.events, {});
+	});
+
+	it("tells the model about watch: prefer it for supervising, and do not poll what it watches", () => {
+		const { description, promptGuidelines } = specification.tools.rex;
+
+		assert.include(description, "use watch");
+		assert.include(promptGuidelines.join(" "), "Use rex watch instead of rex wait or rex send with wait: true");
+		assert.include(promptGuidelines.join(" "), "Do not poll panes that rex watch is watching");
+		assert.strictEqual(specification.tools.rex.executionMode, "sequential");
+	});
+});

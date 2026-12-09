@@ -1,0 +1,209 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Reply } from "~/services/terminals";
+import type { TerminalRequest, WatchRequest } from "~/utilities/types";
+
+import { assert, describe, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { TestClock } from "effect/testing";
+import { vi } from "vite-plus/test";
+
+import { fake } from "../support/fake";
+import { NoSuchPane, RexFailed } from "~/configuration/errors";
+import { Terminals } from "~/services/terminals";
+import { Watcher } from "~/services/watcher";
+import { PiApi } from "~/utilities/define-program";
+
+const textReply = (text: string): Reply => ({ content: [{ type: "text", text }], details: {} });
+
+const textOf = (reply: Reply) => reply.content.map((block) => ("text" in block ? block.text : "")).join("");
+
+type Message = { content: string; details: Record<string, string> };
+
+/** A watch forked in the layer's scope runs as soon as the test yields. */
+const settle = Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, { discard: true });
+
+function watchOf(target: string, lines = 18): WatchRequest {
+	return {
+		kind: "Watch",
+		target,
+		lines,
+		timeoutMilliseconds: 3_000_000,
+	};
+}
+
+const timedOut = new RexFailed({ commandArguments: ["wait"], code: -1, standardError: "", killed: true });
+
+/** A pane whose agent has finished: waits time out at once, the status says done. */
+const settledTerminals = Terminals.of({
+	run: (request: TerminalRequest) => {
+		switch (request.kind) {
+			case "Status":
+				return Effect.succeed(textReply(`"agent" (block:new): pi done; running pi.`));
+
+			case "Read":
+				return Effect.succeed(textReply("─────\nfinal answer\n\n"));
+
+			default:
+				return Effect.fail(timedOut);
+		}
+	},
+});
+
+/** A pane that never settles: every call waits for ever. */
+const hangingTerminals = Terminals.of({ run: () => Effect.never });
+
+const unreachableTerminals = Terminals.of({
+	run: (request: TerminalRequest) =>
+		request.kind === "Status"
+			? Effect.fail(new NoSuchPane({ action: "status", target: "ghost", panes: [] }))
+			: Effect.fail(timedOut),
+});
+
+function fakeContext() {
+	const statuses: (string | undefined)[] = [];
+	const keys: string[] = [];
+
+	const context = fake<ExtensionContext>({
+		hasUI: true,
+		ui: {
+			setStatus: (key: string, text: string | undefined) => {
+				keys.push(key);
+				statuses.push(text);
+			},
+		},
+	});
+
+	return { statuses, keys, context };
+}
+
+/** The watcher on `terminals`, living as long as the test's scope. */
+function setup(terminals: Terminals["Service"]) {
+	return Effect.gen(function* () {
+		const sendMessage = vi.fn();
+
+		const layer = Watcher.layer.pipe(
+			Layer.provide(Layer.succeed(Terminals, terminals)),
+			Layer.provide(Layer.succeed(PiApi, fake<ExtensionAPI>({ sendMessage }))),
+		);
+
+		const watcher = Context.get(yield* Layer.build(layer), Watcher);
+		const messages = () => sendMessage.mock.calls as [Message, object][];
+
+		return { watcher, messages };
+	});
+}
+
+describe("Watcher", () => {
+	it.effect("returns at once and later reports the settled pane as a follow-up message that starts a turn", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(settledTerminals);
+			const { context } = fakeContext();
+			const result = yield* watcher.start(watchOf("agent", 5), context);
+
+			assert.strictEqual(textOf(result), "Watching agent.");
+			assert.deepStrictEqual(result.details, { block: "agent", started: true });
+
+			yield* settle;
+
+			assert.strictEqual(messages().length, 1);
+			assert.deepStrictEqual(messages()[0]?.[1], { deliverAs: "followUp", triggerTurn: true });
+			assert.match(messages()[0]?.[0].content ?? "", /^Rex pane "agent" is done after \d+s:\n\nfinal answer$/);
+			assert.deepStrictEqual(messages()[0]?.[0].details, { block: "agent", status: "done" });
+			assert.deepStrictEqual(yield* watcher.list, []);
+		}));
+
+	it.effect("shows plain text under the rex key while a pane is watched, refreshed every second, then clears it", () =>
+		Effect.gen(function* () {
+			const { watcher } = yield* setup(hangingTerminals);
+			const { context, keys, statuses } = fakeContext();
+
+			yield* watcher.start(watchOf("agent"), context);
+			yield* watcher.start(watchOf("other"), context);
+
+			assert.strictEqual(statuses.at(-1), "Watching agent 0s · other 0s");
+
+			yield* TestClock.adjust(1000);
+
+			assert.strictEqual(statuses.at(-1), "Watching agent 1s · other 1s");
+
+			yield* watcher.cancel("all");
+			yield* settle;
+
+			assert.strictEqual(statuses.at(-1), undefined);
+			assert.deepStrictEqual([...new Set(keys)], ["rex"]);
+
+			const published = statuses.length;
+
+			yield* TestClock.adjust(5000);
+
+			assert.strictEqual(statuses.length, published);
+		}));
+
+	it.effect("does not watch a pane twice", () =>
+		Effect.gen(function* () {
+			const { watcher } = yield* setup(hangingTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.start(watchOf("agent"), context);
+
+			const second = yield* watcher.start(watchOf("agent"), context);
+
+			assert.strictEqual(textOf(second), "Already watching agent.");
+			assert.deepStrictEqual(second.details, { block: "agent", started: false });
+			assert.strictEqual((yield* watcher.list).length, 1);
+		}));
+
+	it.effect("reports an unreachable pane with the reason", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(unreachableTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.start(watchOf("ghost"), context);
+			yield* settle;
+
+			assert.strictEqual(messages().length, 1);
+			assert.include(messages()[0]?.[0].content ?? "", "is unreachable after");
+			assert.include(messages()[0]?.[0].content ?? "", "rex status: no pane \"ghost\"");
+		}));
+
+	it.effect("sends no report for a watch that was cancelled, one pane or all of them", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(hangingTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.start(watchOf("first"), context);
+			yield* watcher.start(watchOf("second"), context);
+			yield* watcher.cancel("first");
+
+			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.block), ["second"]);
+
+			yield* watcher.cancel("all");
+
+			assert.deepStrictEqual(yield* watcher.list, []);
+			assert.strictEqual(messages().length, 0);
+		}));
+
+	it.effect("stops its watches and sends no report when the session ends", () =>
+		Effect.gen(function* () {
+			const { context } = fakeContext();
+			const sendMessage = vi.fn();
+
+			const layer = Watcher.layer.pipe(
+				Layer.provide(Layer.succeed(Terminals, hangingTerminals)),
+				Layer.provide(Layer.succeed(PiApi, fake<ExtensionAPI>({ sendMessage }))),
+			);
+
+			yield* Effect.scoped(Effect.gen(function* () {
+				const watcher = Context.get(yield* Layer.build(layer), Watcher);
+
+				yield* watcher.start(watchOf("agent"), context);
+				yield* settle;
+			}));
+
+			yield* TestClock.adjust(3_000_000);
+
+			assert.strictEqual(sendMessage.mock.calls.length, 0);
+		}));
+});
