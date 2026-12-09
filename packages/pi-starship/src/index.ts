@@ -1,21 +1,37 @@
+import type { StarshipSettings } from "./configuration";
 import type { Module, ModuleContext } from "./utilities/types";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { dim } from "@ceo.paludetto/pi-utilities";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-import {
-	createPhaseTracker,
-	McpModule,
-	ModelModule,
-	ModeModule,
-	StarshipModule,
-	TokensModule,
-} from "./modules";
+import { DEFAULT_STARSHIP_SETTINGS, starshipSettings } from "./configuration";
+import { createModule } from "./modules";
 
 const MODULE_SEPARATOR = dim(" ⋅ ");
 const HORIZONTAL_PADDING = " ";
 
+async function loadSettings(context: ExtensionContext): Promise<StarshipSettings> {
+	const settings = await starshipSettings.load();
+
+	return settings.match({
+		ok: (value) => value,
+		err: (error) => {
+			context.ui.notify(`pi-starship uses its default layout: ${error.message}`, "warning");
+
+			return DEFAULT_STARSHIP_SETTINGS;
+		},
+	});
+}
+
+function renderModules(modules: Module[]): string {
+	return modules
+		.flatMap((item) => item.render() ?? [])
+		.join(MODULE_SEPARATOR);
+}
+
+// Pi loads extensions through their default export.
+// ast-grep-ignore: no-default-exports-typescript
 export default function StarshipExtension(pi: ExtensionAPI) {
 	let thinkingLevel = "off";
 	let lastRenderWidth = 120;
@@ -23,10 +39,10 @@ export default function StarshipExtension(pi: ExtensionAPI) {
 	let refreshAll: (() => Promise<void>) | undefined;
 	let extensionStatuses: ReadonlyMap<string, string> = new Map();
 
-	const phaseTracker = createPhaseTracker(pi, () => requestRender?.());
-
 	pi.on("session_start", async (_, context) => {
 		thinkingLevel = pi.getThinkingLevel();
+
+		const settings = await loadSettings(context);
 
 		const moduleContext = Object.defineProperties({
 			getStatuses: () => extensionStatuses,
@@ -34,17 +50,8 @@ export default function StarshipExtension(pi: ExtensionAPI) {
 			getWidth: () => lastRenderWidth,
 		}, Object.getOwnPropertyDescriptors(context)) as ModuleContext;
 
-		const leftModules: Module[] = [
-			new StarshipModule(moduleContext),
-			new McpModule(moduleContext),
-		];
-
-		const rightModules: Module[] = [
-			new ModeModule(moduleContext, phaseTracker),
-			new ModelModule(moduleContext),
-			new TokensModule(moduleContext),
-		];
-
+		const leftModules = settings.left.map((name) => createModule(name, moduleContext));
+		const rightModules = settings.right.map((name) => createModule(name, moduleContext));
 		const allModules = [...leftModules, ...rightModules];
 
 		refreshAll = async () => {
@@ -64,7 +71,6 @@ export default function StarshipExtension(pi: ExtensionAPI) {
 
 				render(width: number): string[] {
 					extensionStatuses = data.getExtensionStatuses();
-					phaseTracker.query();
 
 					if (width !== lastRenderWidth) {
 						lastRenderWidth = width;
@@ -74,18 +80,11 @@ export default function StarshipExtension(pi: ExtensionAPI) {
 					}
 
 					const contentWidth = width - 2;
-
-					const left = leftModules
-						.map((item) => item.render())
-						.filter((value): value is string => value !== null)
-						.join(MODULE_SEPARATOR);
-
-					const right = rightModules
-						.map((item) => item.render())
-						.filter((value): value is string => value !== null)
-						.join(MODULE_SEPARATOR);
+					const left = renderModules(leftModules);
+					const right = renderModules(rightModules);
 
 					const gap = " ".repeat(Math.max(1, contentWidth - visibleWidth(left) - visibleWidth(right)));
+
 					return [HORIZONTAL_PADDING + truncateToWidth(left + gap + right, contentWidth) + HORIZONTAL_PADDING];
 				},
 			};
