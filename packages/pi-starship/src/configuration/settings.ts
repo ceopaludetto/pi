@@ -1,31 +1,36 @@
 import { defineSettings } from "@ceo.paludetto/pi-settings";
-import { z } from "zod";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 export const PLUGIN_NAME = "@ceo.paludetto/pi-starship";
 
 export const STATUS_MODULE_PREFIX = "status:";
 
-const builtinModuleNameSchema = z.enum(["starship", "model", "tokens"]);
+const builtinModuleNameSchema = Schema.Literals(["starship", "model", "tokens"]);
 
-const statusModuleNameSchema = z
-	.templateLiteral([STATUS_MODULE_PREFIX, z.string()])
-	.refine((name) => name.length > STATUS_MODULE_PREFIX.length, "A status module needs a status key");
+const statusModuleNameSchema = Schema.TemplateLiteral([STATUS_MODULE_PREFIX, Schema.String]).check(
+	Schema.makeFilter((name) => name.length > STATUS_MODULE_PREFIX.length || "A status module needs a status key"),
+);
 
-export const moduleNameSchema = z.union([builtinModuleNameSchema, statusModuleNameSchema]);
+export const moduleNameSchema = Schema.Union([builtinModuleNameSchema, statusModuleNameSchema]);
 
-export const starshipSettingsSchema = z
-	.object({
-		left: z.array(moduleNameSchema).default(["starship"]),
-		right: z.array(moduleNameSchema).default(["model", "tokens"]),
-	})
-	.prefault({});
+export type BuiltinModuleName = typeof builtinModuleNameSchema.Type;
+export type StatusModuleName = typeof statusModuleNameSchema.Type;
+export type ModuleName = typeof moduleNameSchema.Type;
 
-export type BuiltinModuleName = z.infer<typeof builtinModuleNameSchema>;
-export type StatusModuleName = z.infer<typeof statusModuleNameSchema>;
-export type ModuleName = z.infer<typeof moduleNameSchema>;
-export type StarshipSettings = z.infer<typeof starshipSettingsSchema>;
+export const DEFAULT_STARSHIP_SETTINGS = {
+	left: ["starship"],
+	right: ["model", "tokens"],
+} as const satisfies { left: ReadonlyArray<ModuleName>; right: ReadonlyArray<ModuleName> };
 
-export const DEFAULT_STARSHIP_SETTINGS: StarshipSettings = starshipSettingsSchema.parse(undefined);
+const moduleListSchema = Schema.Array(moduleNameSchema);
+
+export const starshipSettingsSchema = Schema.Struct({
+	left: moduleListSchema.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_STARSHIP_SETTINGS.left))),
+	right: moduleListSchema.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_STARSHIP_SETTINGS.right))),
+});
+
+export type StarshipSettings = typeof starshipSettingsSchema.Type;
 
 /**
  * Typed accessor for the pi-starship settings file.

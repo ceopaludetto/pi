@@ -1,11 +1,12 @@
-import type { StandardSchemaV1 } from "@standard-schema/spec";
-import type { SettingsError } from "~/configuration";
-import type { Result as ResultType } from "better-result";
+import type { InvalidPluginNameError, SettingsError,	SettingsIssue } from "~/configuration";
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import { Result } from "better-result";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 
 import {
 	SettingsIoError,
@@ -18,29 +19,32 @@ import { resolveSettingsPath } from "~/utilities";
 export * from "~/configuration";
 export * from "~/utilities";
 
-export type InferSettings<Schema extends StandardSchemaV1> = StandardSchemaV1.InferOutput<Schema>;
+/** Any Effect Schema that decodes without requiring services. */
+export type SettingsSchema = Schema.Codec<unknown, unknown>;
 
-export type SettingsOptions<Schema extends StandardSchemaV1> = {
+export type InferSettings<Definition extends SettingsSchema> = Definition["Type"];
+
+export type SettingsOptions<Definition extends SettingsSchema> = {
 	/**
 	 * Raw value validated when the settings file is missing.
 	 *
 	 * Defaults to `undefined`, which makes {@link Settings.load} fail with
 	 * `SettingsNotFoundError`. Pass `{}` to let schema defaults kick in.
 	 */
-	defaults?: StandardSchemaV1.InferInput<Schema>;
+	defaults?: Definition["Encoded"];
 };
 
-export type Settings<Schema extends StandardSchemaV1> = {
+export type Settings<Definition extends SettingsSchema> = {
 	/** Plugin identifier, e.g. `@ceo.paludetto/pi-prompt`. */
 	readonly plugin: string;
 	/** Absolute path of the backing `settings.json`. */
-	readonly path: ResultType<string, SettingsError>;
+	readonly path: Effect.Effect<string, InvalidPluginNameError>;
 	/** Reads, parses and validates the settings file. */
-	load: () => Promise<ResultType<InferSettings<Schema>, SettingsError>>;
+	readonly load: Effect.Effect<InferSettings<Definition>, SettingsError>;
 	/** Like {@link Settings.load} but falls back to `fallback` on any failure. */
-	loadOr: (fallback: InferSettings<Schema>) => Promise<InferSettings<Schema>>;
+	readonly loadOr: (fallback: InferSettings<Definition>) => Effect.Effect<InferSettings<Definition>>;
 	/** Validates and persists settings, creating parent directories as needed. */
-	save: (value: StandardSchemaV1.InferInput<Schema>) => Promise<ResultType<InferSettings<Schema>, SettingsError>>;
+	readonly save: (value: Definition["Encoded"]) => Effect.Effect<InferSettings<Definition>, SettingsError>;
 };
 
 /**
@@ -50,116 +54,129 @@ export type Settings<Schema extends StandardSchemaV1> = {
  * so `@ceo.paludetto/pi-prompt` maps to
  * `~/.pi/agent/settings/@ceo.paludetto/pi-prompt/settings.json`.
  *
+ * The returned values are effects: nothing is read or written until you run them.
+ *
  * @example
- * const schema = z.object({ symbol: z.string().default("π") });
+ * const schema = Schema.Struct({
+ *   symbol: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("π"))),
+ * });
  * const settings = defineSettings("@ceo.paludetto/pi-prompt", schema, { defaults: {} });
- * const configuration = await settings.loadOr({ symbol: "π" });
+ * const configuration = await Effect.runPromise(settings.loadOr({ symbol: "π" }));
  */
-export function defineSettings<Schema extends StandardSchemaV1>(
+export function defineSettings<Definition extends SettingsSchema>(
 	plugin: string,
-	schema: Schema,
-	options: SettingsOptions<Schema> = {},
-): Settings<Schema> {
+	schema: Definition,
+	options: SettingsOptions<Definition> = {},
+): Settings<Definition> {
 	const path = resolveSettingsPath(plugin);
 
-	const load = async (): Promise<ResultType<InferSettings<Schema>, SettingsError>> =>
-		Result.gen(async function* () {
-			const file = yield* path;
-			const content = yield* Result.await(readSettingsFile(plugin, file));
+	const load = Effect.gen(function* () {
+		const file = yield* path;
+		const content = yield* readSettingsFile(plugin, file);
 
-			if (content === null) {
-				if (options.defaults === undefined) {
-					return Result.err(new SettingsNotFoundError({ plugin, path: file }));
-				}
+		if (content === null) {
+			if (options.defaults === undefined)
+				return yield* new SettingsNotFoundError({ plugin, path: file });
 
-				return Result.ok(yield* Result.await(validate(schema, options.defaults, plugin, file)));
-			}
+			return yield* validate(schema, options.defaults, plugin, file);
+		}
 
-			const raw = yield* parseJson(plugin, file, content);
+		const raw = yield* parseJson(plugin, file, content);
 
-			return Result.ok(yield* Result.await(validate(schema, raw, plugin, file)));
-		});
+		return yield* validate(schema, raw, plugin, file);
+	});
 
-	const save = async (
-		value: StandardSchemaV1.InferInput<Schema>,
-	): Promise<ResultType<InferSettings<Schema>, SettingsError>> =>
-		Result.gen(async function* () {
-			const file = yield* path;
-			const validated = yield* Result.await(validate(schema, value, plugin, file));
+	const save = Effect.fnUntraced(function* (
+		value: Definition["Encoded"],
+	): Effect.fn.Return<InferSettings<Definition>, SettingsError> {
+		const file = yield* path;
+		const validated = yield* validate(schema, value, plugin, file);
 
-			yield* Result.await(writeSettingsFile(plugin, file, validated));
+		yield* writeSettingsFile(plugin, file, validated, schema);
 
-			return Result.ok(validated);
-		});
+		return validated;
+	});
 
 	return {
 		plugin,
 		path,
 		load,
-		loadOr: async (fallback) => (await load()).unwrapOr(fallback),
+		loadOr: (fallback) => load.pipe(Effect.orElseSucceed(() => fallback)),
 		save,
 	};
 }
 
 /** Convenience one-shot helper around {@link defineSettings}. */
-export async function loadSettings<Schema extends StandardSchemaV1>(
+export function loadSettings<Definition extends SettingsSchema>(
 	plugin: string,
-	schema: Schema,
-	options: SettingsOptions<Schema> = {},
-): Promise<ResultType<InferSettings<Schema>, SettingsError>> {
-	return defineSettings(plugin, schema, options).load();
+	schema: Definition,
+	options: SettingsOptions<Definition> = {},
+): Effect.Effect<InferSettings<Definition>, SettingsError> {
+	return defineSettings(plugin, schema, options).load;
 }
 
 /** Reads the file, mapping a missing file to `null` instead of a failure. */
-async function readSettingsFile(
-	plugin: string,
-	path: string,
-): Promise<ResultType<string | null, SettingsIoError>> {
-	const read = await Result.tryPromise({
+function readSettingsFile(plugin: string, path: string): Effect.Effect<string | null, SettingsIoError> {
+	return Effect.tryPromise({
 		try: (): Promise<string | null> => readFile(path, "utf8"),
 		catch: (cause) => new SettingsIoError({ plugin, path, operation: "read", cause }),
-	});
-
-	return read.tryRecover((error) => (isNotFound(error.cause) ? Result.ok(null) : Result.err(error)));
+	}).pipe(
+		Effect.catchIf(
+			(error) => isNotFound(error),
+			() => Effect.succeed(null),
+		),
+	);
 }
 
-async function writeSettingsFile(
+/** Writes the encoded form of `value`, so a schema with transformations round-trips. */
+function writeSettingsFile<Definition extends SettingsSchema>(
 	plugin: string,
 	path: string,
-	value: unknown,
-): Promise<ResultType<void, SettingsIoError>> {
-	return Result.tryPromise({
-		try: async () => {
-			await mkdir(dirname(path), { recursive: true });
-			await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-		},
-		catch: (cause) => new SettingsIoError({ plugin, path, operation: "write", cause }),
+	value: InferSettings<Definition>,
+	schema: Definition,
+): Effect.Effect<void, SettingsIoError | SettingsValidationError> {
+	return Effect.gen(function* () {
+		const encoded = yield* Schema.encodeUnknownEffect(schema)(value).pipe(
+			Effect.mapError((error) => new SettingsValidationError({ plugin, path, issues: toSettingsIssues(error) })),
+		);
+
+		yield* Effect.tryPromise({
+			try: async () => {
+				await mkdir(dirname(path), { recursive: true });
+				await writeFile(path, `${JSON.stringify(encoded, null, 2)}\n`, "utf8");
+			},
+			catch: (cause) => new SettingsIoError({ plugin, path, operation: "write", cause }),
+		});
 	});
 }
 
-function parseJson(plugin: string, path: string, content: string): ResultType<unknown, SettingsParseError> {
-	return Result.try({
+function parseJson(plugin: string, path: string, content: string): Effect.Effect<unknown, SettingsParseError> {
+	return Effect.try({
 		try: () => JSON.parse(content) as unknown,
 		catch: (cause) => new SettingsParseError({ plugin, path, cause }),
 	});
 }
 
-/** Runs a standard-schema validation, supporting sync and async vendors. */
-async function validate<Schema extends StandardSchemaV1>(
-	schema: Schema,
+function validate<Definition extends SettingsSchema>(
+	schema: Definition,
+	// Parsed file content is untrusted until the schema decodes it.
+	// ast-grep-ignore: no-unknown-parameters-typescript
 	value: unknown,
 	plugin: string,
 	path: string,
-): Promise<ResultType<InferSettings<Schema>, SettingsValidationError>> {
-	const result = await schema["~standard"].validate(value);
-
-	if (result.issues) {
-		return Result.err(new SettingsValidationError({ plugin, path, issues: result.issues }));
-	}
-
-	return Result.ok(result.value as InferSettings<Schema>);
+): Effect.Effect<InferSettings<Definition>, SettingsValidationError> {
+	return Schema.decodeUnknownEffect(schema)(value, { errors: "all" }).pipe(
+		Effect.mapError((error) => new SettingsValidationError({ plugin, path, issues: toSettingsIssues(error) })),
+	);
 }
 
-function isNotFound(cause: unknown): boolean {
-	return typeof cause === "object" && cause !== null && (cause as NodeJS.ErrnoException).code === "ENOENT";
+function toSettingsIssues(error: Schema.SchemaError): ReadonlyArray<SettingsIssue> {
+	return SchemaIssue.makeFormatterStandardSchemaV1()(error.issue).issues.map((issue) => ({
+		message: issue.message,
+		path: (issue.path ?? []).map((segment) => String(Predicate.isObject(segment) ? segment.key : segment)),
+	}));
+}
+
+function isNotFound(error: SettingsIoError): boolean {
+	return Predicate.hasProperty(error.cause, "code") && error.cause.code === "ENOENT";
 }

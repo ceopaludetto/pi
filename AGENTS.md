@@ -4,13 +4,24 @@
 
 - Prefer composability over inheritance.
 - Prefer the functional paradigm over any other.
-- Always use better-result instead of `try`/`catch` blocks.
+- Always use Effect instead of `try`/`catch` blocks. Model failures as tagged errors (`Schema.TaggedError`) and validate untrusted data with Effect `Schema`.
+- Import Effect modules from their subpaths (`effect/Effect`, `effect/Schema`) instead of the `effect` barrel, which loads every module.
 - Do not write unnecessary comments. Do not add a comment when the code is self-explanatory; only comment to explain non-obvious intent or rationale (the "why", not the "what"). This also applies to single-line TSDoc comments (e.g. `/** ... */`) that merely restate a self-explanatory name — those are useless, omit them.
 - Always write TSDocs for public functions in a package, but only when they add real information (parameters, return semantics, examples, caveats); skip trivial restatements.
 - Never abbreviate identifiers or names. Always prefer the full word: `configuration` over `config`, `application` over `app`, `directory` over `dir`, `repository` over `repo`, `properties` over `props`, and so on.
 - Always write tests.
 - Tests must mirror the folder structure of the main code. For example, `src/a/b.ts` has a test at `test/a/b.test.ts`, and `src/a/b/c/d/a.ts` becomes `test/a/b/c/d/a.test.ts`.
 - Always add a changeset for user-facing changes.
+
+## Learning more about Effect
+
+This repository uses the Effect Typescript library.
+
+Before writing any Effect code, first read `node_modules/effect/AGENTS.md`
+**completely**, and follow the links in the file when required.
+
+If you need to learn more about particular Effect apis and concepts that the
+guide doesn't cover, search through the source code in `node_modules/effect/src`.
 
 ## Tooling
 

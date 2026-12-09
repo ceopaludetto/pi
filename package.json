@@ -26,6 +26,7 @@
 		"@changesets/cli": "catalog:",
 		"@total-typescript/tsconfig": "catalog:",
 		"@types/node": "catalog:",
+		"effect": "catalog:",
 		"eslint": "catalog:",
 		"eslint-plugin-format": "catalog:",
 		"publint": "catalog:",

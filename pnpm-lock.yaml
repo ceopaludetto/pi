@@ -24,18 +24,15 @@ catalogs:
     '@earendil-works/pi-tui':
       specifier: ^1.0.1
       version: 1.0.1
-    '@standard-schema/spec':
-      specifier: ^1.1.0
-      version: 1.1.0
     '@total-typescript/tsconfig':
       specifier: ^1.0.4
       version: 1.0.4
     '@types/node':
       specifier: ^26.0.0
       version: 26.0.1
-    better-result:
-      specifier: ^3.0.1
-      version: 3.0.1
+    effect:
+      specifier: 4.1.7
+      version: 4.1.7
     eslint:
       specifier: ^10.5.0
       version: 10.6.0
@@ -54,9 +51,6 @@ catalogs:
     vite-plus:
       specifier: ^0.2.8
       version: 0.2.9
-    zod:
-      specifier: ^4.1.13
-      version: 4.4.3
 
 importers:
 
@@ -77,6 +71,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.0.1
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
       eslint:
         specifier: 'catalog:'
         version: 10.6.0(jiti@2.7.0)
@@ -97,14 +94,10 @@ importers:
         version: 0.2.9(@opentelemetry/api@1.9.0)(@types/node@26.0.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.21)(typescript@6.0.3)(vite@8.2.2(@types/node@26.0.1)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(yaml@2.9.1)
 
   packages/pi-prompt:
-    dependencies:
+    devDependencies:
       '@ceo.paludetto/pi-settings':
         specifier: workspace:*
         version: link:../pi-settings
-      zod:
-        specifier: 'catalog:'
-        version: 4.4.3
-    devDependencies:
       '@ceo.paludetto/pi-utilities':
         specifier: workspace:*
         version: link:../pi-utilities
@@ -114,38 +107,28 @@ importers:
       '@earendil-works/pi-tui':
         specifier: 'catalog:'
         version: 1.0.1
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
       vite-plus:
         specifier: 'catalog:'
         version: 0.2.9(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.21)(typescript@7.0.2)(vite@8.2.2(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(yaml@2.9.1)
 
   packages/pi-settings:
     dependencies:
-      '@standard-schema/spec':
+      effect:
         specifier: 'catalog:'
-        version: 1.1.0
-      better-result:
-        specifier: 'catalog:'
-        version: 3.0.1
+        version: 4.1.7
     devDependencies:
       vite-plus:
         specifier: 'catalog:'
         version: 0.2.9(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.21)(typescript@7.0.2)(vite@8.2.2(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(yaml@2.9.1)
-      zod:
-        specifier: 'catalog:'
-        version: 4.4.3
 
   packages/pi-starship:
-    dependencies:
+    devDependencies:
       '@ceo.paludetto/pi-settings':
         specifier: workspace:*
         version: link:../pi-settings
-      better-result:
-        specifier: 'catalog:'
-        version: 3.0.1
-      zod:
-        specifier: 'catalog:'
-        version: 4.4.3
-    devDependencies:
       '@ceo.paludetto/pi-utilities':
         specifier: workspace:*
         version: link:../pi-utilities
@@ -158,6 +141,9 @@ importers:
       '@earendil-works/pi-tui':
         specifier: 'catalog:'
         version: 1.0.1
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
       vite-plus:
         specifier: 'catalog:'
         version: 0.2.9(@opentelemetry/api@1.9.0)(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.21)(typescript@7.0.2)(vite@8.2.2(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(yaml@2.9.1)
@@ -2039,9 +2025,6 @@ packages:
     resolution: {integrity: sha512-pbnl5XzGBdrFU/wT4jqmJVPn2B6UHPBOhzMQkY/SPUPB6QtUXtmBHBIwCbXJol93mOpGMnQyP/+BB19q04xj7g==}
     engines: {node: '>=4'}
 
-  better-result@3.0.1:
-    resolution: {integrity: sha512-rnCeqEXkKPHmz5MO5ZroPRDyHe4YvlNPyy7qj8cVcWs/GnvSvC3086G74/220W+wWcIWlXgzvcjskFV0A4blUQ==}
-
   bignumber.js@9.3.1:
     resolution: {integrity: sha512-Ko0uX15oIUS7wJ3Rb30Fs6SkVbLmPBAKdlm7q9+ak9bbIeFf0MwuBsQV6z7+X768/cHsfg+WlysDWJcmthjsjQ==}
 
@@ -2248,6 +2231,9 @@ packages:
 
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
+
+  effect@4.1.7:
+    resolution: {integrity: sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing==}
 
   electron-to-chromium@1.5.381:
     resolution: {integrity: sha512-n9Wa6yB+vDsGuA8AKbl/0z7HbvWqt5jxIdvr1IUicd0ryPrk7/xzwqLv8D9AbbvZ6avVNtXYLTfmgFHkwkyelg==}
@@ -5863,8 +5849,6 @@ snapshots:
     dependencies:
       is-windows: 1.0.2
 
-  better-result@3.0.1: {}
-
   bignumber.js@9.3.1: {}
 
   body-parser@2.3.0:
@@ -6038,6 +6022,8 @@ snapshots:
 
   ee-first@1.1.1:
     optional: true
+
+  effect@4.1.7: {}
 
   electron-to-chromium@1.5.381: {}
 
@@ -8391,6 +8377,7 @@ snapshots:
       zod: 4.4.3
     optional: true
 
-  zod@4.4.3: {}
+  zod@4.4.3:
+    optional: true
 
   zwitch@2.0.4: {}

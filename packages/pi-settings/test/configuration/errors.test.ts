@@ -1,5 +1,4 @@
-import type { StandardSchemaV1 } from "@standard-schema/spec";
-
+import * as Effect from "effect/Effect";
 import { describe, expect, test } from "vite-plus/test";
 
 import {
@@ -17,6 +16,14 @@ describe("InvalidPluginNameError", () => {
 		expect(error._tag).toBe("InvalidPluginNameError");
 		expect(error.plugin).toBe("@scope/name");
 		expect(error.message).toBe("Invalid plugin name \"@scope/name\": it is empty");
+	});
+
+	test("can be yielded in an Effect and recovered by tag", async () => {
+		const program = Effect.gen(function* () {
+			return yield* new InvalidPluginNameError({ plugin: "x", reason: "it is empty" });
+		}).pipe(Effect.catchTag("InvalidPluginNameError", (error) => Effect.succeed(error.reason)));
+
+		expect(await Effect.runPromise(program)).toBe("it is empty");
 	});
 });
 
@@ -70,13 +77,15 @@ describe("SettingsParseError", () => {
 
 describe("SettingsValidationError", () => {
 	test("joins issues with their dotted paths", () => {
-		const issues: ReadonlyArray<StandardSchemaV1.Issue> = [
-			{ message: "Required", path: ["symbol"] },
-			{ message: "Too long", path: [{ key: "nested" }, "field"] },
-			{ message: "Root issue" },
-		];
-
-		const error = new SettingsValidationError({ plugin: "@scope/name", path: "/tmp/settings.json", issues });
+		const error = new SettingsValidationError({
+			plugin: "@scope/name",
+			path: "/tmp/settings.json",
+			issues: [
+				{ message: "Required", path: ["symbol"] },
+				{ message: "Too long", path: ["nested", "field"] },
+				{ message: "Root issue", path: [] },
+			],
+		});
 
 		expect(error._tag).toBe("SettingsValidationError");
 		expect(error.message).toBe(

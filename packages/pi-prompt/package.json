@@ -39,19 +39,20 @@
 		"@earendil-works/pi-coding-agent": ">=1.0.1",
 		"@earendil-works/pi-tui": ">=1.0.1"
 	},
-	"dependencies": {
-		"@ceo.paludetto/pi-settings": "workspace:*",
-		"zod": "catalog:"
-	},
 	"devDependencies": {
+		"@ceo.paludetto/pi-settings": "workspace:*",
 		"@ceo.paludetto/pi-utilities": "workspace:*",
 		"@earendil-works/pi-coding-agent": "catalog:",
 		"@earendil-works/pi-tui": "catalog:",
+		"effect": "catalog:",
 		"vite-plus": "catalog:"
 	},
 	"pi": {
 		"extensions": [
 			"./dist/index.mjs"
 		]
+	},
+	"inlinedDependencies": {
+		"effect": "4.1.7"
 	}
 }

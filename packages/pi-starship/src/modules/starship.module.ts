@@ -1,9 +1,7 @@
-import type { Result as ResultType } from "better-result";
-
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-import { Result } from "better-result";
+import * as Effect from "effect/Effect";
 
 import { StarshipPromptError } from "~/configuration";
 import { Module } from "~/utilities/types";
@@ -25,19 +23,20 @@ export class StarshipModule extends Module {
 	private prompt: string | null = null;
 
 	public override async refresh(): Promise<void> {
-		const res = await this.fetchStarshipPrompt();
-		this.prompt = res.unwrapOr(null);
+		this.prompt = await Effect.runPromise(
+			this.fetchStarshipPrompt().pipe(Effect.orElseSucceed(() => null)),
+		);
 	}
 
 	public override render(): string | null {
 		return this.prompt;
 	}
 
-	private async fetchStarshipPrompt(): Promise<ResultType<string | null, StarshipPromptError>> {
-		return Result.tryPromise({
-			try: async () => {
+	private fetchStarshipPrompt(): Effect.Effect<string | null, StarshipPromptError> {
+		return Effect.tryPromise({
+			try: async (signal) => {
 				const environment = { ...process.env, PWD: this.context.cwd, STARSHIP_SHELL: "bash" };
-				const options = { cwd: this.context.cwd, timeout: 3000, env: environment };
+				const options = { cwd: this.context.cwd, timeout: 3000, env: environment, signal };
 
 				const { stdout } = await execFileAsync("starship", [
 					"prompt",

@@ -1,9 +1,12 @@
-import { TaggedError } from "better-result";
+import * as Schema from "effect/Schema";
 
 /** Rendering the starship prompt through the `starship` CLI failed. */
-export class StarshipPromptError extends TaggedError("StarshipPromptError")<{ cause: unknown; message: string }> {
-	public constructor(args: { cause: unknown }) {
-		const detail = args.cause instanceof Error ? args.cause.message : String(args.cause);
-		super({ ...args, message: `Failed to render starship prompt: ${detail}` });
+export class StarshipPromptError extends Schema.TaggedError<StarshipPromptError>()("StarshipPromptError", {
+	cause: Schema.Defect(),
+}) {
+	public override get message(): string {
+		const detail = this.cause instanceof Error ? this.cause.message : String(this.cause);
+
+		return `Failed to render starship prompt: ${detail}`;
 	}
 }

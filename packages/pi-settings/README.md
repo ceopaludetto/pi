@@ -8,34 +8,33 @@ A plugin identifier doubles as its configuration path, so `@ceo.paludetto/pi-pro
 ~/.pi/agent/settings/@ceo.paludetto/pi-prompt/settings.json
 ```
 
-Validation uses any [Standard Schema](https://standardschema.dev) library (zod, valibot, arktype, effect schema, …) and every failure is returned as a typed [`better-result`](https://better-result.dev) `Result` — nothing throws.
+Validation uses an [Effect](https://effect.website) `Schema`. Every operation is an `Effect` that fails with a typed
+error; nothing throws.
 
 ## Usage
 
 ```ts
 import { defineSettings } from "@ceo.paludetto/pi-settings";
-import { z } from "zod";
+import { Effect, Schema } from "effect";
 
-const schema = z.object({
-	symbol: z.string().default("π"),
-	color: z.string().optional(),
+const schema = Schema.Struct({
+	symbol: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("π"))),
+	color: Schema.optionalKey(Schema.String),
 });
 
 const settings = defineSettings("@ceo.paludetto/pi-prompt", schema, { defaults: {} });
 
-// Result<{ symbol: string; color?: string }, SettingsError>
-const result = await settings.load();
-
-result.match({
-	ok: (config) => console.log(config.symbol),
-	err: (error) => console.error(error.message),
-});
+// Effect<{ readonly symbol: string; readonly color?: string }, SettingsError>
+const program = settings.load.pipe(
+	Effect.tap((configuration) => Effect.log(configuration.symbol)),
+	Effect.catch((error) => Effect.logError(error.message)),
+);
 
 // Or ignore failures with a fallback
-const config = await settings.loadOr({ symbol: "π" });
+const configuration = await Effect.runPromise(settings.loadOr({ symbol: "π" }));
 
 // Validate and persist (creates parent directories)
-await settings.save({ symbol: ">" });
+await Effect.runPromise(settings.save({ symbol: ">" }));
 ```
 
 One-shot helper:
@@ -43,38 +42,41 @@ One-shot helper:
 ```ts
 import { loadSettings } from "@ceo.paludetto/pi-settings";
 
-const result = await loadSettings("@ceo.paludetto/pi-prompt", schema);
+const effect = loadSettings("@ceo.paludetto/pi-prompt", schema);
 ```
+
+The schema must decode without requiring any Effect services. `save` takes the encoded form of the schema and writes
+the encoded value of the validated result.
 
 ## Behaviour
 
-| Situation                    | Result                                            |
-| ---------------------------- | ------------------------------------------------- |
-| File missing, no `defaults`  | `err(SettingsNotFoundError)`                      |
-| File missing, `defaults` set | `defaults` validated through the schema           |
-| Invalid JSON                 | `err(SettingsParseError)`                         |
-| Schema mismatch              | `err(SettingsValidationError)` with issue details |
-| Unreadable / unwritable file | `err(SettingsIoError)`                            |
-| Unsafe identifier (`../etc`) | `err(InvalidPluginNameError)`                     |
+| Situation                    | Result                                                   |
+| ---------------------------- | -------------------------------------------------------- |
+| File missing, no `defaults`  | fails with `SettingsNotFoundError`                       |
+| File missing, `defaults` set | `defaults` validated through the schema                  |
+| Invalid JSON                 | fails with `SettingsParseError`                          |
+| Schema mismatch              | fails with `SettingsValidationError` listing every issue |
+| Unreadable / unwritable file | fails with `SettingsIoError`                             |
+| Unsafe identifier (`../etc`) | fails with `InvalidPluginNameError`                      |
 
-Errors are `TaggedError`s, so they can be matched exhaustively:
+Errors are `Schema.TaggedError`s, so they can be recovered by tag:
 
 ```ts
-import { matchError } from "better-result";
-
-matchError(error, {
-	SettingsNotFoundError: (e) => `create ${e.path}`,
-	SettingsValidationError: (e) => e.issues.map((i) => i.message).join(", "),
-	SettingsParseError: (e) => e.message,
-	SettingsIoError: (e) => e.message,
-	InvalidPluginNameError: (e) => e.message,
-});
+settings.load.pipe(
+	Effect.catchTags({
+		SettingsNotFoundError: (error) => Effect.succeed(`create ${error.path}`),
+		SettingsValidationError: (error) => Effect.succeed(error.issues.map((issue) => issue.message).join(", ")),
+		SettingsParseError: (error) => Effect.succeed(error.message),
+		SettingsIoError: (error) => Effect.succeed(error.message),
+		InvalidPluginNameError: (error) => Effect.succeed(error.message),
+	}),
+);
 ```
 
 ## Paths
 
-| Export                       | Description                                    |
-| ---------------------------- | ---------------------------------------------- |
-| `resolveAgentDirectory()`    | `~/.pi/agent` (or `$PI_AGENT_DIR`, `$PI_HOME`) |
-| `resolveSettingsDirectory()` | `~/.pi/agent/settings`                         |
-| `resolveSettingsPath(name)`  | Full `settings.json` path for a plugin         |
+| Export                       | Description                                            |
+| ---------------------------- | ------------------------------------------------------ |
+| `resolveAgentDirectory()`    | `~/.pi/agent` (or `$PI_AGENT_DIR`, `$PI_HOME`)         |
+| `resolveSettingsDirectory()` | `~/.pi/agent/settings`                                 |
+| `resolveSettingsPath(name)`  | Effect with the full `settings.json` path for a plugin |

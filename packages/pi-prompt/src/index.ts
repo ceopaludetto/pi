@@ -4,6 +4,7 @@ import type { PromptSettings } from "~/configuration";
 import { stripAnsi } from "@ceo.paludetto/pi-utilities";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import * as Effect from "effect/Effect";
 
 import { promptSettings } from "~/configuration";
 
@@ -67,12 +68,13 @@ export default function PromptExtension(pi: ExtensionAPI) {
 		if (context.mode !== "tui")
 			return;
 
-		const settings = await promptSettings.load();
-		if (settings.isErr())
-			return;
-
-		context.ui.setEditorComponent(
-			(tui, theme, keybindings) => new PromptEditor(tui, theme, keybindings, settings.value),
+		await Effect.runPromise(
+			promptSettings.load.pipe(
+				Effect.tap((settings) => Effect.sync(() => context.ui.setEditorComponent(
+					(tui, theme, keybindings) => new PromptEditor(tui, theme, keybindings, settings),
+				))),
+				Effect.ignore,
+			),
 		);
 	});
 }
