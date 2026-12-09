@@ -4,8 +4,6 @@ import { cyan, dim, formatTokenCount, green, magenta, yellow } from "@ceo.palude
 
 import { Module } from "~/utilities/types";
 
-const CACHE_SYMBOL = "⛁";
-
 type UsageSummary = {
 	input: number;
 	output: number;
@@ -62,7 +60,7 @@ export class TokensModule extends Module {
 			segments.push(formatContextUsage(contextUsage));
 
 		if (usage.reportsCache && usage.latestCacheHitRate !== undefined)
-			segments.push(magenta(`${CACHE_SYMBOL}${usage.latestCacheHitRate.toFixed(1)}%`));
+			segments.push(magenta(`⛁${usage.latestCacheHitRate.toFixed(1)}%`));
 
 		return segments.join(" ");
 	}
