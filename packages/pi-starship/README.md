@@ -15,12 +15,12 @@ The order of the modules on each side comes from
 }
 ```
 
-| Module         | Shows                                                                   |
-| -------------- | ----------------------------------------------------------------------- |
-| `starship`     | The first line of `starship prompt` for the working directory           |
-| `model`        | The model name, its provider and the thinking level                     |
-| `tokens`       | Input and output tokens and the cost of the current branch              |
-| `status:<key>` | The text another extension published with `ctx.ui.setStatus(key, text)` |
+| Module         | Shows                                                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `starship`     | The first line of `starship prompt` for the working directory                                                                          |
+| `model`        | The model name, its provider and the thinking level                                                                                    |
+| `tokens`       | Input and output tokens and cost of the branch, context usage (`10.5%/1.0M`) and the cache hit rate of the latest response (`⚡︎94.3%`) |
+| `status:<key>` | The text another extension published with `ctx.ui.setStatus(key, text)`                                                                |
 
 A status module renders nothing while its extension has no status, so it can stay in the layout. For example, this puts
 the status of an extension that calls `ctx.ui.setStatus("rex", ...)` next to the model:
