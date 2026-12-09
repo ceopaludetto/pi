@@ -77,7 +77,7 @@ describe("TokensModule", () => {
 			{ input: 100, output: 100, cacheRead: 9000, cacheWrite: 900 },
 		];
 
-		expect(render(usages)).toBe("↑1.1k/↓200/$0.000 ⛁90.0%");
+		expect(render(usages)).toBe("↑1.1k/↓200/$0.000 ⚡\uFE0E90.0%");
 	});
 
 	test("omits the cache hit rate when the provider reports no cache", () => {

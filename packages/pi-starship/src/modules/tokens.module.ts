@@ -60,7 +60,7 @@ export class TokensModule extends Module {
 			segments.push(formatContextUsage(contextUsage));
 
 		if (usage.reportsCache && usage.latestCacheHitRate !== undefined)
-			segments.push(magenta(`⛁${usage.latestCacheHitRate.toFixed(1)}%`));
+			segments.push(magenta(`⚡\uFE0E${usage.latestCacheHitRate.toFixed(1)}%`));
 
 		return segments.join(" ");
 	}
