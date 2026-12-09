@@ -2,7 +2,7 @@
 	"name": "@ceo.paludetto/pi-settings",
 	"type": "module",
 	"version": "0.1.0",
-	"description": "Standard-schema backed settings loader for pi plugins and skills",
+	"description": "Effect Schema backed settings loader for pi plugins and skills",
 	"author": {
 		"name": "Carlos Paludetto",
 		"email": "ceo.paludetto@gmail.com"
@@ -33,11 +33,9 @@
 		"test": "vp test"
 	},
 	"dependencies": {
-		"@standard-schema/spec": "catalog:",
-		"better-result": "catalog:"
+		"effect": "catalog:"
 	},
 	"devDependencies": {
-		"vite-plus": "catalog:",
-		"zod": "catalog:"
+		"vite-plus": "catalog:"
 	}
 }

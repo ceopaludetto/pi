@@ -1,16 +1,17 @@
 import { defineSettings } from "@ceo.paludetto/pi-settings";
-import { z } from "zod";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 export const PLUGIN_NAME = "@ceo.paludetto/pi-prompt";
 
-export const promptSettingsSchema = z
-	.object({
-		horizontalPadding: z.number().int().min(0).default(0),
-		promptPrefix: z.string().default("π"),
-	})
-	.prefault({});
+export const promptSettingsSchema = Schema.Struct({
+	horizontalPadding: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+		Schema.withDecodingDefault(Effect.succeed(0)),
+	),
+	promptPrefix: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("π"))),
+});
 
-export type PromptSettings = z.infer<typeof promptSettingsSchema>;
+export type PromptSettings = typeof promptSettingsSchema.Type;
 
 /**
  * Typed accessor for the pi-prompt settings file.

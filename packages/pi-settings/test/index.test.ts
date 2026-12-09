@@ -1,18 +1,19 @@
 import { mkdirSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
-import { z } from "zod";
 
 import { defineSettings, loadSettings } from "../src";
 
 const PLUGIN = "@ceo.paludetto/pi-prompt";
 
-const schema = z.object({
-	symbol: z.string().default("π"),
-	color: z.string().optional(),
+const schema = Schema.Struct({
+	symbol: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("π"))),
+	color: Schema.optionalKey(Schema.String),
 });
 
 let agentDirectory: string;
@@ -39,63 +40,111 @@ async function seed(content: string): Promise<void> {
 }
 
 describe("defineSettings", () => {
+	test("exposes the plugin and its settings path", async () => {
+		const settings = defineSettings(PLUGIN, schema);
+
+		expect(settings.plugin).toBe(PLUGIN);
+		expect(await Effect.runPromise(settings.path)).toBe(settingsPath());
+	});
+
+	test("fails the path with InvalidPluginNameError for an unsafe plugin", async () => {
+		const error = await Effect.runPromise(Effect.flip(defineSettings("../escape", schema).load));
+
+		expect(error._tag).toBe("InvalidPluginNameError");
+	});
+
 	test("loads and validates an existing settings file", async () => {
 		await seed(JSON.stringify({ symbol: ">", color: "cyan" }));
 
-		const result = await defineSettings(PLUGIN, schema).load();
+		const value = await Effect.runPromise(defineSettings(PLUGIN, schema).load);
 
-		expect(result.isOk()).toBe(true);
-		expect(result.unwrapOr(null)).toEqual({ symbol: ">", color: "cyan" });
+		expect(value).toEqual({ symbol: ">", color: "cyan" });
 	});
 
 	test("fails with SettingsNotFoundError when no file exists", async () => {
-		const result = await loadSettings(PLUGIN, schema);
+		const error = await Effect.runPromise(Effect.flip(loadSettings(PLUGIN, schema)));
 
-		expect(result.isErr()).toBe(true);
-		expect(result.isErr() ? result.error._tag : null).toBe("SettingsNotFoundError");
+		expect(error._tag).toBe("SettingsNotFoundError");
 	});
 
 	test("applies schema defaults when defaults option is provided", async () => {
-		const result = await loadSettings(PLUGIN, schema, { defaults: {} });
+		const value = await Effect.runPromise(loadSettings(PLUGIN, schema, { defaults: {} }));
 
-		expect(result.unwrapOr(null)).toEqual({ symbol: "π" });
+		expect(value).toEqual({ symbol: "π" });
 	});
 
 	test("fails with SettingsParseError on invalid JSON", async () => {
 		await seed("{ not json");
 
-		const result = await loadSettings(PLUGIN, schema);
+		const error = await Effect.runPromise(Effect.flip(loadSettings(PLUGIN, schema)));
 
-		expect(result.isErr() ? result.error._tag : null).toBe("SettingsParseError");
+		expect(error._tag).toBe("SettingsParseError");
 	});
 
 	test("fails with SettingsValidationError on schema mismatch", async () => {
 		await seed(JSON.stringify({ symbol: 42 }));
 
-		const result = await loadSettings(PLUGIN, schema);
+		const error = await Effect.runPromise(Effect.flip(loadSettings(PLUGIN, schema)));
 
-		expect(result.isErr() ? result.error._tag : null).toBe("SettingsValidationError");
+		expect(error).toMatchObject({ _tag: "SettingsValidationError", issues: [{ path: ["symbol"] }] });
+		expect(error.message).toContain(settingsPath());
+	});
+
+	test("reports every failing field", async () => {
+		const strict = Schema.Struct({ symbol: Schema.String, padding: Schema.Number });
+		await seed(JSON.stringify({ symbol: 1, padding: "x" }));
+
+		const error = await Effect.runPromise(Effect.flip(loadSettings(PLUGIN, strict)));
+
+		expect(error).toMatchObject({ issues: [{ path: ["symbol"] }, { path: ["padding"] }] });
+	});
+
+	test("fails with SettingsIoError when the settings path is a directory", async () => {
+		mkdirSync(settingsPath(), { recursive: true });
+
+		const error = await Effect.runPromise(Effect.flip(loadSettings(PLUGIN, schema)));
+
+		expect(error._tag).toBe("SettingsIoError");
+		expect(error).toMatchObject({ operation: "read" });
 	});
 
 	test("loadOr returns the fallback on failure", async () => {
-		const value = await defineSettings(PLUGIN, schema).loadOr({ symbol: "fallback" });
+		const value = await Effect.runPromise(defineSettings(PLUGIN, schema).loadOr({ symbol: "fallback" }));
 
 		expect(value).toEqual({ symbol: "fallback" });
+	});
+
+	test("loadOr returns the stored settings on success", async () => {
+		await seed(JSON.stringify({ symbol: ">" }));
+
+		const value = await Effect.runPromise(defineSettings(PLUGIN, schema).loadOr({ symbol: "fallback" }));
+
+		expect(value).toEqual({ symbol: ">" });
 	});
 
 	test("save writes validated settings and creates directories", async () => {
 		const settings = defineSettings(PLUGIN, schema);
 
-		const saved = await settings.save({ symbol: "$" });
-		expect(saved.isOk()).toBe(true);
+		const saved = await Effect.runPromise(settings.save({ symbol: "$" }));
+		expect(saved).toEqual({ symbol: "$" });
 
-		const reloaded = await settings.load();
-		expect(reloaded.unwrapOr(null)).toEqual({ symbol: "$" });
+		expect(JSON.parse(await readFile(settingsPath(), "utf8"))).toEqual({ symbol: "$" });
+		expect(await Effect.runPromise(settings.load)).toEqual({ symbol: "$" });
 	});
 
 	test("save rejects invalid input", async () => {
-		const result = await defineSettings(PLUGIN, schema).save({ symbol: 1 } as never);
+		const error = await Effect.runPromise(
+			Effect.flip(defineSettings(PLUGIN, schema).save({ symbol: 1 } as never)),
+		);
 
-		expect(result.isErr() ? result.error._tag : null).toBe("SettingsValidationError");
+		expect(error._tag).toBe("SettingsValidationError");
+	});
+
+	test("save fails with SettingsIoError when the path cannot be written", async () => {
+		await writeFile(join(agentDirectory, "settings"), "not a directory", "utf8");
+
+		const error = await Effect.runPromise(Effect.flip(defineSettings(PLUGIN, schema).save({ symbol: "$" })));
+
+		expect(error).toMatchObject({ _tag: "SettingsIoError", operation: "write" });
 	});
 });

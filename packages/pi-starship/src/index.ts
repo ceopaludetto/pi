@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 import { dim } from "@ceo.paludetto/pi-utilities";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import * as Effect from "effect/Effect";
 
 import { DEFAULT_STARSHIP_SETTINGS, starshipSettings } from "./configuration";
 import { createModule } from "./modules";
@@ -11,17 +12,16 @@ import { createModule } from "./modules";
 const MODULE_SEPARATOR = dim(" ⋅ ");
 const HORIZONTAL_PADDING = " ";
 
-async function loadSettings(context: ExtensionContext): Promise<StarshipSettings> {
-	const settings = await starshipSettings.load();
+function loadSettings(context: ExtensionContext): Promise<StarshipSettings> {
+	return Effect.runPromise(
+		starshipSettings.load.pipe(
+			Effect.catch((error) => Effect.sync(() => {
+				context.ui.notify(`pi-starship uses its default layout: ${error.message}`, "warning");
 
-	return settings.match({
-		ok: (value) => value,
-		err: (error) => {
-			context.ui.notify(`pi-starship uses its default layout: ${error.message}`, "warning");
-
-			return DEFAULT_STARSHIP_SETTINGS;
-		},
-	});
+				return DEFAULT_STARSHIP_SETTINGS;
+			})),
+		),
+	);
 }
 
 function renderModules(modules: Module[]): string {
