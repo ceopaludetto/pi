@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 
 import { COMMAND_TIMEOUT_MILLISECONDS } from "./settings";
 
-type Targeted = "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+type Targeted = "open" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
 
 function describePanes(panes: readonly Pane[]): string {
 	return panes.length === 0 ? "none" : panes.map((pane) => `${pane.label || "(no label)"} ${pane.block}`).join(", ");
@@ -36,7 +36,7 @@ export class RexFailed extends Data.TaggedError("RexFailed")<{
 	}
 }
 
-export class NotInRex extends Data.TaggedError("NotInRex")<{ readonly action: "open" | "list" }> {
+export class NotInRex extends Data.TaggedError("NotInRex")<{ readonly action: "open" | "list" | "rename" }> {
 	public override get message() {
 		return [
 			`rex ${this.action}: this Pi does not run in a Rex terminal (REX_BLOCK is unset),`,
@@ -136,6 +136,21 @@ export class LabelTaken extends Data.TaggedError("LabelTaken")<{
 		return [
 			`rex open: label "${this.label}" already names ${this.block}, which this session opened.`,
 			" Pick another label, or close that one first.",
+		].join("");
+	}
+}
+
+/** The terminal opened and is tracked, but its tab could not be named. */
+export class TabNotNamed extends Data.TaggedError("TabNotNamed")<{
+	readonly label: string;
+	readonly block: string;
+	readonly tab: string;
+	readonly reason: string;
+}> {
+	public override get message() {
+		return [
+			`rex open: opened "${this.label}" (${this.block}), but could not name its tab "${this.tab}": ${this.reason}`,
+			" Name it with rename and tab.",
 		].join("");
 	}
 }

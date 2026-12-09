@@ -30,8 +30,9 @@ export const rexParameters = Type.Object({
 				"keys; with wait, also wait for an agent to finish the turn. wait: block until the program exits, ",
 				"listens on a TCP port (the way to wait for a server), output matches pattern, or an agent reaches ",
 				"one of states. status: an agent's reported state and the foreground process. list: every pane in ",
-				"this session with its state. rename: relabel a terminal. focus: show a pane to the user. close: ",
-				"close it. watch: return at once and report the pane's agent later, when it is done, blocked, ",
+				"this session with its state. rename: relabel a terminal (label) or the tab that holds it (tab). ",
+				"focus: show a pane to the user. close: close it. watch: return at once and report the pane's agent ",
+				"later, when it is done, blocked, ",
 				"errored or stalled, as a rex-watch message with its last screen lines.",
 			].join(""),
 	}),
@@ -50,15 +51,30 @@ export const rexParameters = Type.Object({
 		minLength: 1,
 		maxLength: 60,
 		description:
-			"open, rename: the tab or pane name, unique among the terminals you opened; later calls can pass it as `block`.",
+			"open, rename: the pane name, unique among the terminals you opened; later calls can pass it as `block`.",
 	})),
 	placement: Type.Optional(stringEnumeration(REX_PLACEMENTS, {
 		description:
 			[
-				"open: a new tab (default), a pane split to the right of or below this one, or a floating pane over ",
-				"this tab (like the user's ctrl+- scratch terminal) for a short-lived look the user should not lose ",
-				"their layout to.",
+				"open: a new tab (default), a pane split to the right of or below this one (or below the pane in ",
+				"anchor), or a floating pane over this tab (like the user's ctrl+- scratch terminal) for a ",
+				"short-lived look the user should not lose their layout to.",
 			].join(""),
+	})),
+	tab: Type.Optional(Type.String({
+		minLength: 1,
+		maxLength: 60,
+		description: [
+			"open with placement tab: the name of the new tab. rename: the new name of the tab that holds block ",
+			"(label, tab or both).",
+		].join(""),
+	})),
+	anchor: Type.Optional(Type.String({
+		minLength: 1,
+		description: [
+			"open with placement right or below: the pane to split, by label, block id, or id ending, instead of ",
+			"this Pi's own pane. The new pane lands in the tab of that pane.",
+		].join(""),
 	})),
 	focus: Type.Optional(Type.Boolean({
 		description: "open: switch the user's view to the new terminal. Default false.",

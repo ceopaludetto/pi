@@ -38,6 +38,10 @@ export type OpenRequest = {
 	readonly label: string;
 	readonly placement: Placement;
 	readonly focus: boolean;
+	/** The name of the new tab, with placement `tab`. */
+	readonly tab?: string;
+	/** The pane to split, with placement `right` or `below`; absent splits Pi's own pane. */
+	readonly anchor?: string;
 };
 
 /** A request that runs against Rex and answers at once or after a bounded wait. */
@@ -58,7 +62,14 @@ export type TerminalRequest
 		}
 		| { readonly kind: "Status"; readonly target: string }
 		| { readonly kind: "List" }
-		| { readonly kind: "Rename"; readonly target: string; readonly label: string }
+		| {
+			readonly kind: "Rename";
+			readonly target: string;
+			/** The new name of the pane; absent leaves it. */
+			readonly label?: string;
+			/** The new name of the tab that holds the pane; absent leaves it. */
+			readonly tab?: string;
+		}
 		| { readonly kind: "Focus"; readonly target: string }
 		| { readonly kind: "Close"; readonly target: string };
 

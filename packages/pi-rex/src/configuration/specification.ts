@@ -18,7 +18,8 @@ export const specification = defineSpecification({
 				"beside this one, or a floating pane, read its screen, type into it, wait on it, rename, focus and ",
 				"close it. Use it for long-running or interactive programs (dev servers, watchers, REPLs) and for ",
 				"other agents: open `pi --model …` in a pane, send the task with wait: true, and read the settled ",
-				"reply; never poll with sleep loops in bash. To supervise agents in the background, use watch: it ",
+				"reply; never poll with sleep loops in bash. Name a new tab with tab and split next to any pane with ",
+				"anchor, so groups of agents need no other tool. To supervise agents in the background, use watch: it ",
 				"returns at once, and when the pane's agent is done, blocked, errored or stalled, its last screen ",
 				"lines arrive as a rex-watch message. Use bash for commands whose output you only need once.",
 			].join(""),
@@ -32,6 +33,10 @@ export const specification = defineSpecification({
 					"that never listen on a port.",
 				].join(""),
 				"Use rex wait or rex send with wait: true instead of sleep loops in bash.",
+				[
+					"Name a tab with rex open's tab (placement tab) or rex rename's tab, and put more panes in it with ",
+					"rex open's anchor (a pane of that tab, placement right or below).",
+				].join(""),
 				[
 					"Use rex watch instead of rex wait or rex send with wait: true to supervise subagents, so the main ",
 					"thread stays free.",

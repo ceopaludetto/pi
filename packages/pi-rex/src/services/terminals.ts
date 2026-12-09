@@ -31,6 +31,7 @@ import {
 	OwnPane,
 	PromptStalled,
 	RexFailed,
+	TabNotNamed,
 	UnexpectedOutput,
 	WaitTimedOut,
 } from "~/configuration/errors";
@@ -52,8 +53,9 @@ import {
 	renameArguments,
 	sendArguments,
 	viewArguments,
+	windowRenameArguments,
 } from "~/utilities/command-arguments";
-import { openedBlock, panesOf, portsOf, processOf, statusOf, windowOf } from "~/utilities/decoders";
+import { openedBlock, openedWindow, panesOf, portsOf, processOf, statusOf, windowOf } from "~/utilities/decoders";
 import { describeCondition, describeListeners, describeStatus, matchingListeners } from "~/utilities/descriptions";
 import { environmentFrom } from "~/utilities/environment";
 import { lastLines, omittedNote } from "~/utilities/output";
@@ -68,11 +70,12 @@ export type TerminalError
 		| OwnPane
 		| LabelTaken
 		| OpenUncertain
+		| TabNotNamed
 		| UnexpectedOutput
 		| WaitTimedOut
 		| PromptStalled;
 
-type Targeted = "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+type Targeted = "open" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
 
 /** Timing for waits; tests shorten it. */
 export type Timing = {
@@ -84,6 +87,11 @@ export type Timing = {
 
 /** A tool result: the text the model reads, and details for the transcript. */
 export type Reply = AgentToolResult<Record<string, string | number | boolean | undefined>>;
+
+/** The details without the entries that are undefined, so a reply names only what the call involved. */
+function defined(details: Reply["details"]): Reply["details"] {
+	return Object.fromEntries(Object.entries(details).filter(([, value]) => value !== undefined));
+}
 
 export function reply(text: string, details: Reply["details"]): Reply {
 	return { content: [{ type: "text", text }], details };
@@ -144,6 +152,8 @@ function describePlacement(request: Extract<TerminalRequest, { kind: "Open" }>):
 			return `pane (${request.placement})`;
 	}
 }
+
+const NO_WINDOW = "rex run printed no window id.";
 
 const isNotFound = (error: RexFailed): boolean => error.code === NOT_FOUND_EXIT_CODE;
 
@@ -415,13 +425,17 @@ function makeTerminals(
 					if (taken !== undefined)
 						return yield* new LabelTaken({ label: request.label, block: taken.block });
 
+					// A split lands beside the anchor pane when there is one, else beside Pi's own pane.
+					const anchor = request.anchor === undefined ? undefined : yield* resolve("open", request.anchor);
+					const beside = anchor === undefined ? environment.here : { ...environment.here, block: anchor.block };
+
 					// A float lands over Pi's window, not whichever one the user is viewing.
 					const window = request.placement === "float"
 						? windowOf(yield* commandLine.run(viewArguments(environment.here)), environment.here.block)
 						: undefined;
 
 					const standardOutput = yield* commandLine.run(
-						openArguments(request, environment.here, environment.shell, window, environment.inherited),
+						openArguments(request, beside, environment.shell, window, environment.inherited),
 					);
 
 					const block = openedBlock(standardOutput);
@@ -433,14 +447,31 @@ function makeTerminals(
 
 					yield* Ref.update(registry, (current) => new Map([...current, [block, entry]]));
 
+					// The terminal is open and tracked by now, so a tab that cannot be named is reported as such.
+					if (request.tab !== undefined) {
+						const tab = request.tab;
+						const tabWindow = openedWindow(standardOutput);
+
+						if (tabWindow === undefined)
+							return yield* new TabNotNamed({ label: request.label, block, tab, reason: NO_WINDOW });
+
+						const renamed = windowRenameArguments(environment.here.session, tabWindow, tab);
+
+						yield* commandLine.run(renamed).pipe(
+							Effect.mapError((error) => new TabNotNamed({ label: request.label, block, tab, reason: error.message })),
+						);
+					}
+
 					const view = request.focus ? "focused" : "in the background";
+					const next = anchor === undefined ? "" : ` beside "${anchor.label}"`;
+					const named = request.tab === undefined ? "" : ` Its tab is named "${request.tab}".`;
 
 					return reply(
 						[
-							`Opened ${describePlacement(request)} "${request.label}" (${block}) in ${request.cwd}, ${view}.`,
-							` Pass block "${request.label}" to read, send or close.`,
+							`Opened ${describePlacement(request)} "${request.label}" (${block})${next} in ${request.cwd}, ${view}.`,
+							`${named} Pass block "${request.label}" to read, send or close.`,
 						].join(""),
-						{ ...entry, placement: request.placement },
+						defined({ ...entry, placement: request.placement, tab: request.tab, anchor: anchor?.block }),
 					);
 				}
 
@@ -530,19 +561,52 @@ function makeTerminals(
 				}
 
 				case "Rename": {
-					const target = yield* resolveOther("rename", request.target);
-					const taken = findOpened(yield* Ref.get(registry), request.label);
+					// Naming Pi's own tab is fine; renaming Pi's own pane is not.
+					const target = request.label === undefined
+						? yield* resolve("rename", request.target)
+						: yield* resolveOther("rename", request.target);
 
-					if (taken !== undefined && taken.block !== target.block)
-						return yield* new LabelTaken({ label: request.label, block: taken.block });
+					const label = request.label;
 
-					yield* commandLine.run(renameArguments(target.block, request.label));
+					const taken = label === undefined ? undefined : findOpened(yield* Ref.get(registry), label);
 
-					const entry: Opened = { block: target.block, label: request.label };
+					if (label !== undefined && taken !== undefined && taken.block !== target.block)
+						return yield* new LabelTaken({ label, block: taken.block });
 
-					yield* Ref.update(registry, (current) => new Map([...current, [target.block, entry]]));
+					if (label !== undefined)
+						yield* commandLine.run(renameArguments(target.block, label));
 
-					return reply(`Renamed "${target.label}" to "${request.label}".`, { ...entry });
+					const entry: Opened = { block: target.block, label: label ?? target.label };
+
+					if (label !== undefined)
+						yield* Ref.update(registry, (current) => new Map([...current, [target.block, entry]]));
+
+					if (request.tab !== undefined) {
+						const tab = request.tab;
+
+						if (environment.here === undefined)
+							return yield* new NotInRex({ action: "rename" });
+
+						const viewArgumentsOfSession = viewArguments(environment.here);
+						const window = windowOf(yield* commandLine.run(viewArgumentsOfSession), target.block);
+
+						if (window === undefined) {
+							return yield* new UnexpectedOutput({
+								commandArguments: viewArgumentsOfSession,
+								reason: `${target.block} is in no window of the session`,
+							});
+						}
+
+						yield* commandLine.run(windowRenameArguments(environment.here.session, window, tab));
+					}
+
+					const renamedPane = label === undefined ? "" : `Renamed "${target.label}" to "${label}"`;
+
+					const renamedTab = request.tab === undefined
+						? ""
+						: `${label === undefined ? `Renamed the tab of "${target.label}"` : " and its tab"} to "${request.tab}"`;
+
+					return reply(`${renamedPane}${renamedTab}.`, defined({ ...entry, tab: request.tab }));
 				}
 
 				case "Focus": {

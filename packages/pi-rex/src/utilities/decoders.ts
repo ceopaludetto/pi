@@ -67,6 +67,9 @@ const RunOutput = Schema.fromJsonString(Schema.Struct({
 
 const decodeRunOutput = Schema.decodeUnknownResult(RunOutput);
 
+const RunWindow = Schema.fromJsonString(Schema.Struct({ window_id: Schema.String }));
+const decodeRunWindow = Schema.decodeUnknownResult(RunWindow);
+
 function isAgentState(state: string): state is AgentState {
 	return (AGENT_STATES as readonly string[]).includes(state);
 }
@@ -153,6 +156,14 @@ export function panesOf(standardOutput: string): Result.Result<readonly Pane[], 
 				window: block.window_id,
 				isTerminal: block.creator_name === TERMINAL_CREATOR,
 			}))),
+	});
+}
+
+/** The window (the tab) `rex run --json` printed for a new tab, or undefined when its output has none. */
+export function openedWindow(standardOutput: string): string | undefined {
+	return Result.match(decodeRunWindow(standardOutput), {
+		onFailure: () => undefined,
+		onSuccess: (output) => output.window_id,
 	});
 }
 

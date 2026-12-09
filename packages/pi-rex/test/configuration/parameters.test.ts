@@ -8,6 +8,9 @@ describe("rexParameters", () => {
 		assert.isTrue(Value.Check(rexParameters, { action: "wait", block: "dev", port: "any", timeout: 30 }));
 		assert.isTrue(Value.Check(rexParameters, { action: "send", block: "a", text: "x", keys: ["enter"], wait: true }));
 		assert.isTrue(Value.Check(rexParameters, { action: "watch", block: "agent", lines: 18, timeout: 3000 }));
+		assert.isTrue(Value.Check(rexParameters, { action: "open", placement: "tab", tab: "Wave 1" }));
+		assert.isTrue(Value.Check(rexParameters, { action: "open", placement: "below", anchor: "A1" }));
+		assert.isTrue(Value.Check(rexParameters, { action: "rename", block: "A1", tab: "Wave 1" }));
 	});
 
 	it("rejects unknown actions and out of range values", () => {
@@ -15,6 +18,7 @@ describe("rexParameters", () => {
 		assert.isFalse(Value.Check(rexParameters, { action: "read", lines: 5000 }));
 		assert.isFalse(Value.Check(rexParameters, { action: "wait", states: ["sleeping"] }));
 		assert.isFalse(Value.Check(rexParameters, { action: "watch", block: "agent", timeout: 20_000 }));
+		assert.isFalse(Value.Check(rexParameters, { action: "open", tab: "" }));
 	});
 
 	it("describes the watch action and the parameters it reuses", () => {

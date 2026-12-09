@@ -2,7 +2,7 @@ import type { OpenRequest } from "~/utilities/types";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { captureArguments, openArguments, sendArguments } from "~/utilities/command-arguments";
+import { captureArguments, openArguments, sendArguments, windowRenameArguments } from "~/utilities/command-arguments";
 
 const here = { session: "session:s", block: "block:pi" };
 
@@ -88,6 +88,17 @@ describe("openArguments", () => {
 			"block:b",
 			"--",
 			"ctrl+c",
+		]);
+	});
+
+	it("renames a tab of the session by its window", () => {
+		assert.deepStrictEqual(windowRenameArguments("session:s", "window:w", "Wave 1"), [
+			"window",
+			"rename",
+			"-s",
+			"session:s",
+			"window:w",
+			"Wave 1",
 		]);
 	});
 

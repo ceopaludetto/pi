@@ -10,6 +10,7 @@ import {
 	OwnPane,
 	PromptStalled,
 	RexFailed,
+	TabNotNamed,
 	UnexpectedOutput,
 	WaitTimedOut,
 } from "~/configuration/errors";
@@ -83,5 +84,13 @@ describe("error messages", () => {
 		);
 
 		assert.include(new OpenUncertain({ label: "dev", standardOutput: "  " }).message, "(empty)");
+
+		assert.strictEqual(
+			new TabNotNamed({ label: "A1", block: "block:a", tab: "Wave 1", reason: "rex window rename exited 3." }).message,
+			[
+				"rex open: opened \"A1\" (block:a), but could not name its tab \"Wave 1\": rex window rename exited 3.",
+				" Name it with rename and tab.",
+			].join(""),
+		);
 	});
 });
