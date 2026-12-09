@@ -97,6 +97,11 @@ export function sendArguments(block: string, input: Input): readonly string[] {
 		: ["send-key", "-b", block, "--", ...input.keys];
 }
 
+/** `rex window rename` arguments: the tab `window` of `session` is named `label`. */
+export function windowRenameArguments(session: string, window: string, label: string): readonly string[] {
+	return ["window", "rename", "-s", session, window, label];
+}
+
 export function closeArguments(block: string): readonly string[] {
 	return ["block", "close", block];
 }

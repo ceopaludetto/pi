@@ -16,6 +16,8 @@ import {
 	OwnPane,
 	PromptStalled,
 	RexFailed,
+	TabNotNamed,
+	UnexpectedOutput,
 	WaitTimedOut,
 } from "~/configuration/errors";
 import { SETTLED_STATES } from "~/configuration/settings";
@@ -44,7 +46,7 @@ function failure<Success, Failure>(exit: Exit.Exit<Success, Failure>): Failure {
 type Calls = Ref.Ref<readonly (readonly string[])[]>;
 
 /** A command line that records each call and answers by subcommand; `close` fails as not found for `missing`. */
-function fakeCommandLine(calls: Calls, missing: ReadonlySet<string> = new Set()) {
+function fakeCommandLine(calls: Calls, missing: ReadonlySet<string> = new Set(), tabRenameFails = false) {
 	return RexCommandLine.of({
 		run: (commandArguments) =>
 			Effect.gen(function* () {
@@ -58,11 +60,22 @@ function fakeCommandLine(calls: Calls, missing: ReadonlySet<string> = new Set())
 
 					case "api":
 						return commandArguments[4] === "session.view"
-							? `{"windows":[{"window_id":"window:pi","layers":[{"blocks":[{"block_id":"block:pi"}]}]}]}`
+							? JSON.stringify({
+									windows: [
+										{ window_id: "window:pi", layers: [{ blocks: [{ block_id: "block:pi" }] }] },
+										{ window_id: "window:logs", layers: [{ blocks: [{ block_id: "block:aaaa7460d8" }] }] },
+									],
+								})
 							: `{"layer_id":"layer:l","block_ids":["block:float"],"revision":1}`;
 
 					case "capture":
 						return "one\ntwo\nthree\n";
+
+					case "window":
+						if (tabRenameFails)
+							return yield* new RexFailed({ commandArguments, code: 3, standardError: "no window", killed: false });
+
+						return "";
 
 					case "block":
 						if (commandArguments[1] === "ls") {
@@ -87,10 +100,14 @@ function fakeCommandLine(calls: Calls, missing: ReadonlySet<string> = new Set())
 	});
 }
 
-function setup(options: { readonly environment?: TerminalEnvironment; readonly missing?: ReadonlySet<string> } = {}) {
+function setup(options: {
+	readonly environment?: TerminalEnvironment;
+	readonly missing?: ReadonlySet<string>;
+	readonly tabRenameFails?: boolean;
+} = {}) {
 	return Effect.gen(function* () {
 		const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
-		const commandLine = fakeCommandLine(calls, options.missing);
+		const commandLine = fakeCommandLine(calls, options.missing, options.tabRenameFails);
 		const terminals = yield* Terminals.make(commandLine, options.environment ?? environment);
 
 		return { calls, run: terminals.run };
@@ -244,6 +261,68 @@ describe("Terminals", () => {
 				textOf(opened),
 				`Opened pane (right) "dev" (block:new) in /repo, focused. Pass block "dev" to read, send or close.`,
 			);
+		}));
+
+	it.effect("names the new tab through its window, and tells where the name went", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const opened = yield* run({ ...open, label: "A1", tab: "Wave 1" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).slice(1), [
+				["window", "rename", "-s", "session:s", "window:w", "Wave 1"],
+			]);
+
+			assert.strictEqual(
+				textOf(opened),
+				[
+					"Opened tab \"A1\" (block:new) in /repo, in the background.",
+					" Its tab is named \"Wave 1\". Pass block \"A1\" to read, send or close.",
+				].join(""),
+			);
+
+			assert.deepStrictEqual(opened.details, { block: "block:new", label: "A1", placement: "tab", tab: "Wave 1" });
+		}));
+
+	it.effect("keeps the terminal tracked when its tab cannot be named, and says so", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup({ tabRenameFails: true });
+			const error = failure(yield* Effect.exit(run({ ...open, tab: "Wave 1" })));
+
+			assert.instanceOf(error, TabNotNamed);
+			assert.include(error.message, "opened \"dev\" (block:new), but could not name its tab \"Wave 1\"");
+
+			// The terminal exists, so it must answer to its label.
+			const closed = yield* run({ kind: "Close", target: "dev" });
+
+			assert.deepStrictEqual(closed.content, [{ type: "text", text: `Closed "dev".` }]);
+		}));
+
+	it.effect("splits beside the anchor pane instead of Pi's own, which can be in another tab", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const opened = yield* run({ ...open, label: "A2", placement: "below", anchor: "logs" });
+			const runCall = (yield* Ref.get(calls)).find((entry) => entry[0] === "run") ?? [];
+			const split = runCall.indexOf("--split");
+
+			assert.deepStrictEqual(runCall.slice(split, split + 4), ["--split", "below", "-b", "block:aaaa7460d8"]);
+			assert.include(textOf(opened), `Opened pane (below) "A2" (block:new) beside "logs" in /repo`);
+
+			assert.deepStrictEqual(opened.details, {
+				block: "block:new",
+				label: "A2",
+				placement: "below",
+				anchor: "block:aaaa7460d8",
+			});
+		}));
+
+	it.effect("fails with the panes of the session when the anchor names none", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const error = failure(yield* Effect.exit(run({ ...open, placement: "right", anchor: "nope" })));
+
+			assert.instanceOf(error, NoSuchPane);
+			assert.include(error.message, "rex open: no pane \"nope\"");
+			assert.isFalse((yield* Ref.get(calls)).some((entry) => entry[0] === "run"));
 		}));
 
 	it.effect("reports a terminal that rex run opened without printing its block id", () =>
@@ -546,6 +625,75 @@ describe("wait for a port", () => {
 			});
 
 			assert.include(textOf(result), "closed");
+		}));
+});
+
+describe("rename", () => {
+	it.effect("renames the tab that holds a pane, whichever tab it is in", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const renamed = yield* run({ kind: "Rename", target: "logs", tab: "Wave 1" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).slice(-2), [
+				["api", "call", "-s", "session:s", "session.view"],
+				["window", "rename", "-s", "session:s", "window:logs", "Wave 1"],
+			]);
+
+			assert.strictEqual(textOf(renamed), `Renamed the tab of "logs" to "Wave 1".`);
+			assert.deepStrictEqual(renamed.details, { block: "block:aaaa7460d8", label: "logs", tab: "Wave 1" });
+		}));
+
+	it.effect("renames Pi's own tab, which does not touch its pane", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+
+			yield* run({ kind: "Rename", target: "block:pi", tab: "Supervisor" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1), [
+				"window",
+				"rename",
+				"-s",
+				"session:s",
+				"window:pi",
+				"Supervisor",
+			]);
+		}));
+
+	it.effect("renames the pane and its tab in one call", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const renamed = yield* run({ kind: "Rename", target: "logs", label: "A1 done", tab: "Wave 1" });
+			const renames = (yield* Ref.get(calls)).filter((entry) => entry[1] === "rename");
+
+			assert.strictEqual(textOf(renamed), `Renamed "logs" to "A1 done" and its tab to "Wave 1".`);
+			assert.deepStrictEqual(renames.map((entry) => entry[0]), ["block", "window"]);
+		}));
+
+	it.effect("still refuses to rename Pi's own pane when a label is given", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const request: TerminalRequest = { kind: "Rename", target: "block:pi", label: "x", tab: "T" };
+
+			assert.instanceOf(failure(yield* Effect.exit(run(request))), OwnPane);
+			assert.isFalse((yield* Ref.get(calls)).some((entry) => entry[1] === "rename"));
+		}));
+
+	it.effect("fails when the pane is in no window of the session", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup();
+			const request: TerminalRequest = { kind: "Rename", target: `block:${"0".repeat(45)}`, tab: "T" };
+			const error = failure(yield* Effect.exit(run(request)));
+
+			assert.instanceOf(error, UnexpectedOutput);
+			assert.include(error.message, "is in no window of the session");
+		}));
+
+	it.effect("cannot rename a tab outside a Rex terminal", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup({ environment: environmentFrom({ SHELL: "/bin/zsh" }) });
+			const request: TerminalRequest = { kind: "Rename", target: "block:abc", tab: "T" };
+
+			assert.instanceOf(failure(yield* Effect.exit(run(request))), NotInRex);
 		}));
 });
 

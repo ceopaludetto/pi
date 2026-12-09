@@ -51,18 +51,17 @@ decisions needs a large one.
 
 ## 4. Launch in tabs
 
-Use the `rex` tool to open, label, send to, watch, read and close panes. Group subagents by wave or area, up to four
+Use the `rex` tool to open, name, send to, watch, read and close panes and tabs. Group subagents by wave or area, up to four
 per tab, without taking the user's focus:
 
-1. Open the first subagent of the group in a new tab:
-   `rex({action: "open", placement: "tab", label, cwd, command})`. Name the tab with
-   `rex window rename <window> "<label>"`; `rex block inspect <block> --json` gives the window in `.block.window_id`.
-2. The tool places `right` and `below` relative to your own pane, so put the next subagents in the group's tab with
-   the CLI, anchored on a pane already there:
-   `rex split -b <block> --split=right --focus=false --label "<label>" -c <worktree> -- <command>`, then
-   `--split=below` under each of the two. Keep addressing them with the `rex` tool by label.
-3. To regroup panes that are already open, move them into a tab with `rex move <block> right <anchor>`. It works
-   across tabs of the same session.
+1. Open the first subagent of the group in a new tab, and name the tab:
+   `rex({action: "open", placement: "tab", tab, label, cwd, command})`.
+2. Put the next subagents in the group's tab by splitting beside a pane already there, with `anchor` (its label or
+   block id): `rex({action: "open", placement: "right", anchor, label, cwd, command})`, then `placement: "below"`
+   under each of the two. Without `anchor`, `right` and `below` split your own pane. Keep addressing the
+   subagents with the `rex` tool by label.
+3. To regroup panes that are already open, move them into a tab with the CLI: `rex move <block> right <anchor>`. It
+   works across tabs of the same session. The tool cannot move a pane yet.
 
 - The command starts the subagent, for example `pi --model <name>:<level> --name "<label>"`. Add `--skill <directory>`
   for skills that live outside the worktree, and set environment variables the task needs with `env NAME=value`.
@@ -75,8 +74,8 @@ per tab, without taking the user's focus:
 - Tab: the project, the wave and the area.
 
 Rename panes and tabs when their state changes (finished and waiting for review, blocked with a question, progress of
-the wave), so the user can follow the work without asking. Use `rex({action: "rename", block, label})` for panes and
-`rex window rename <window> "<label>"` for tabs.
+the wave), so the user can follow the work without asking. Use `rex({action: "rename", block, label})` for a pane and
+`rex({action: "rename", block, tab})` for the tab that holds `block`; one call can set both.
 
 ## 6. Watch
 

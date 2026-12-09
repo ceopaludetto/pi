@@ -178,6 +178,75 @@ describe("parseRequest: wait, send with wait, watch and the herdr-parity actions
 		);
 	});
 
+	it("names the new tab and splits beside an anchor, and rejects them with other placements", () => {
+		assert.deepStrictEqual(parsed({ action: "open", placement: "tab", tab: "Wave 1", label: "A1" }), {
+			kind: "Open",
+			program: { kind: "Shell" },
+			cwd: "/repo",
+			label: "A1",
+			placement: "tab",
+			focus: false,
+			tab: "Wave 1",
+		});
+
+		assert.deepStrictEqual(parsed({ action: "open", tab: "Wave 1" }), {
+			kind: "Open",
+			program: { kind: "Shell" },
+			cwd: "/repo",
+			label: "shell",
+			placement: "tab",
+			focus: false,
+			tab: "Wave 1",
+		});
+
+		assert.deepStrictEqual(parsed({ action: "open", placement: "below", anchor: "A1", label: "A2" }), {
+			kind: "Open",
+			program: { kind: "Shell" },
+			cwd: "/repo",
+			label: "A2",
+			placement: "below",
+			focus: false,
+			anchor: "A1",
+		});
+
+		for (const placement of ["right", "below", "float"] as const) {
+			assert.strictEqual(
+				reason({ action: "open", placement, tab: "T" }),
+				"rex open: tab applies only with placement: tab.",
+			);
+		}
+
+		for (const placement of ["tab", "float"] as const) {
+			assert.strictEqual(
+				reason({ action: "open", placement, anchor: "A1" }),
+				"rex open: anchor applies only with placement: right or below.",
+			);
+		}
+
+		assert.include(reason({ action: "open", anchor: "A1" }), "anchor applies only");
+		assert.include(reason({ action: "read", block: "a", tab: "T" }), "tab not used by read");
+	});
+
+	it("renames the pane, its tab or both, and needs one of them", () => {
+		assert.deepStrictEqual(parsed({ action: "rename", block: "a", tab: "Wave 1" }), {
+			kind: "Rename",
+			target: "a",
+			tab: "Wave 1",
+		});
+
+		assert.deepStrictEqual(parsed({ action: "rename", block: "a", label: "b", tab: "T" }), {
+			kind: "Rename",
+			target: "a",
+			label: "b",
+			tab: "T",
+		});
+
+		assert.strictEqual(
+			reason({ action: "rename", block: "a" }),
+			"rex rename: label or tab is required: the new name of the pane or of its tab.",
+		);
+	});
+
 	it("parses rename, focus, status and list", () => {
 		assert.deepStrictEqual(parsed({ action: "rename", block: "a", label: "b" }), {
 			kind: "Rename",
@@ -185,7 +254,6 @@ describe("parseRequest: wait, send with wait, watch and the herdr-parity actions
 			label: "b",
 		});
 
-		assert.include(reason({ action: "rename", block: "a" }), "label is required");
 		assert.deepStrictEqual(parsed({ action: "focus", block: "a" }), { kind: "Focus", target: "a" });
 		assert.deepStrictEqual(parsed({ action: "status", block: "a" }), { kind: "Status", target: "a" });
 		assert.deepStrictEqual(parsed({ action: "list" }), { kind: "List" });

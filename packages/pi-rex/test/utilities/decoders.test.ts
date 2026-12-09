@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Result from "effect/Result";
 
-import { openedBlock, panesOf, portsOf, processOf, statusOf, windowOf } from "~/utilities/decoders";
+import { openedBlock, openedWindow, panesOf, portsOf, processOf, statusOf, windowOf } from "~/utilities/decoders";
 
 describe("openedBlock", () => {
 	it("takes the first block id rex run printed", () => {
@@ -11,6 +11,17 @@ describe("openedBlock", () => {
 	it("is undefined for output without one", () => {
 		assert.isUndefined(openedBlock(`{"block_ids":[]}`));
 		assert.isUndefined(openedBlock("not json"));
+	});
+});
+
+describe("openedWindow", () => {
+	it("takes the window rex run printed for the new tab", () => {
+		assert.strictEqual(openedWindow(`{"window_id":"window:w","block_ids":["block:b"],"revision":1}`), "window:w");
+	});
+
+	it("is undefined for output without one", () => {
+		assert.isUndefined(openedWindow(`{"block_ids":["block:b"]}`));
+		assert.isUndefined(openedWindow("not json"));
 	});
 });
 

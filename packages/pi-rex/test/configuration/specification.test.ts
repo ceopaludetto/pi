@@ -15,6 +15,8 @@ describe("specification", () => {
 		assert.include(description, "use watch");
 		assert.include(promptGuidelines.join(" "), "Use rex watch instead of rex wait or rex send with wait: true");
 		assert.include(promptGuidelines.join(" "), "Do not poll panes that rex watch is watching");
+		assert.include(promptGuidelines.join(" "), "rex open's anchor");
+		assert.include(description, "Name a new tab with tab");
 		assert.strictEqual(specification.tools.rex.executionMode, "sequential");
 	});
 });

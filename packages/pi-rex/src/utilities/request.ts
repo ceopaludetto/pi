@@ -15,13 +15,13 @@ import {
 
 /** The parameters each action reads; any other one set is a mistake worth reporting. */
 const FIELDS: { readonly [Action in RexParameters["action"]]: readonly (keyof RexParameters)[] } = {
-	open: ["action", "command", "cwd", "label", "placement", "focus"],
+	open: ["action", "command", "cwd", "label", "placement", "focus", "tab", "anchor"],
 	read: ["action", "block", "lines"],
 	send: ["action", "block", "text", "keys", "wait", "states", "timeout"],
 	wait: ["action", "block", "pattern", "regex", "port", "states", "timeout"],
 	status: ["action", "block"],
 	list: ["action"],
-	rename: ["action", "block", "label"],
+	rename: ["action", "block", "label", "tab"],
 	focus: ["action", "block"],
 	close: ["action", "block"],
 	watch: ["action", "block", "lines", "timeout"],
@@ -47,6 +47,13 @@ function unusedFields(parameters: RexParameters): string[] {
 
 function readsOf(action: RexParameters["action"]): string {
 	return FIELDS[action].slice(1).join(", ") || "nothing else";
+}
+
+/** The entries of `fields` that are set, so an unset parameter leaves no key in the request. */
+function present(fields: Readonly<Record<string, string | undefined>>): Record<string, string> {
+	const set = Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined);
+
+	return Object.fromEntries(set);
 }
 
 function nonEmpty<Item>(items: readonly Item[] | undefined): NonEmpty<Item> | undefined {
@@ -126,6 +133,14 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 
 	switch (action) {
 		case "open": {
+			const placement = parameters.placement ?? "tab";
+
+			if (parameters.tab !== undefined && placement !== "tab")
+				return invalid("tab applies only with placement: tab.");
+
+			if (parameters.anchor !== undefined && placement !== "right" && placement !== "below")
+				return invalid("anchor applies only with placement: right or below.");
+
 			const program: Program = parameters.command === undefined
 				? { kind: "Shell" }
 				: { kind: "Command", command: parameters.command };
@@ -135,8 +150,9 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 				program,
 				cwd: parameters.cwd ?? cwd,
 				label: parameters.label ?? defaultLabel(program),
-				placement: parameters.placement ?? "tab",
+				placement,
 				focus: parameters.focus ?? false,
+				...present({ tab: parameters.tab, anchor: parameters.anchor }),
 			});
 		}
 
@@ -206,9 +222,9 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 			if (block === undefined)
 				return needBlock();
 
-			return parameters.label === undefined
-				? invalid("label is required: the new name.")
-				: succeed({ kind: "Rename", target: block, label: parameters.label });
+			return parameters.label === undefined && parameters.tab === undefined
+				? invalid("label or tab is required: the new name of the pane or of its tab.")
+				: succeed({ kind: "Rename", target: block, ...present({ label: parameters.label, tab: parameters.tab }) });
 
 		case "focus":
 			return block === undefined ? needBlock() : succeed({ kind: "Focus", target: block });
