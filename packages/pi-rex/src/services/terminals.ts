@@ -1,0 +1,587 @@
+import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
+import type {
+	AgentStatus,
+	Condition,
+	Listener,
+	Opened,
+	Pane,
+	ProcessInformation,
+	Registry,
+	Settle,
+	TerminalEnvironment,
+	TerminalRequest,
+	Turn,
+} from "~/utilities/types";
+
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { absurd } from "effect/Function";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+
+import { RexCommandLine } from "./command-line";
+import {
+	AmbiguousPane,
+	LabelTaken,
+	NoSuchPane,
+	NotInRex,
+	OpenUncertain,
+	OwnPane,
+	PromptStalled,
+	RexFailed,
+	UnexpectedOutput,
+	WaitTimedOut,
+} from "~/configuration/errors";
+import {
+	DEFAULT_TIMING,
+	FULL_IDENTIFIER_MINIMUM_LENGTH,
+	LIST_CONCURRENCY,
+	MAXIMUM_LISTED_PANES,
+	NOT_FOUND_EXIT_CODE,
+	TAIL_LINES,
+} from "~/configuration/settings";
+import {
+	callArguments,
+	captureArguments,
+	closeArguments,
+	focusArguments,
+	listArguments,
+	openArguments,
+	renameArguments,
+	sendArguments,
+	viewArguments,
+} from "~/utilities/command-arguments";
+import { openedBlock, panesOf, portsOf, processOf, statusOf, windowOf } from "~/utilities/decoders";
+import { describeCondition, describeListeners, describeStatus, matchingListeners } from "~/utilities/descriptions";
+import { environmentFrom } from "~/utilities/environment";
+import { lastLines, omittedNote } from "~/utilities/output";
+import { findOpened, isBlockId, matchPane } from "~/utilities/panes";
+import { stepTurn } from "~/utilities/turn";
+
+export type TerminalError
+	= | RexFailed
+		| NotInRex
+		| NoSuchPane
+		| AmbiguousPane
+		| OwnPane
+		| LabelTaken
+		| OpenUncertain
+		| UnexpectedOutput
+		| WaitTimedOut
+		| PromptStalled;
+
+type Targeted = "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+
+/** Timing for waits; tests shorten it. */
+export type Timing = {
+	/** Between two polls of a waited-on terminal. */
+	readonly pollMilliseconds: number;
+	/** How long `send` with `wait` gives the agent to report the turn starting. */
+	readonly stallMilliseconds: number;
+};
+
+/** A tool result: the text the model reads, and details for the transcript. */
+export type Reply = AgentToolResult<Record<string, string | number | boolean | undefined>>;
+
+export function reply(text: string, details: Reply["details"]): Reply {
+	return { content: [{ type: "text", text }], details };
+}
+
+type WaitEnd
+	= | { readonly kind: "Exited"; readonly exit: NonNullable<ProcessInformation["exit"]> }
+		| { readonly kind: "Closed" }
+		| { readonly kind: "Matched"; readonly line: string }
+		| { readonly kind: "Reached"; readonly status: AgentStatus }
+		| { readonly kind: "Listening"; readonly listeners: readonly Listener[] }
+		| { readonly kind: "ExitedFirst"; readonly exit: NonNullable<ProcessInformation["exit"]> };
+
+function describeExitError(error: string | undefined): string {
+	return error === undefined ? "" : ` (${error})`;
+}
+
+function describeWaitEnd(label: string, end: WaitEnd, condition: Condition): string {
+	switch (end.kind) {
+		case "Exited":
+			return `"${label}" exited ${end.exit.code}${describeExitError(end.exit.error)}.`;
+
+		case "Closed":
+			return `"${label}" closed; its exit status is gone with it.`;
+
+		case "Matched":
+			return `"${label}" shows ${describeCondition(condition)}: ${end.line}`;
+
+		case "Reached":
+			return `"${label}" is ${describeStatus(end.status)}.`;
+
+		case "Listening":
+			return [
+				`"${label}" is listening on ${describeListeners(end.listeners)}.`,
+				" Listening means bound; read it if the server compiles before serving.",
+			].join("");
+
+		case "ExitedFirst":
+			return [
+				`"${label}" exited ${end.exit.code}${describeExitError(end.exit.error)}`,
+				` before ${describeCondition(condition)}; read the output for why.`,
+			].join("");
+
+		default:
+			return absurd(end);
+	}
+}
+
+function describePlacement(request: Extract<TerminalRequest, { kind: "Open" }>): string {
+	switch (request.placement) {
+		case "tab":
+			return "tab";
+
+		case "float":
+			return "floating pane";
+
+		default:
+			return `pane (${request.placement})`;
+	}
+}
+
+const isNotFound = (error: RexFailed): boolean => error.code === NOT_FOUND_EXIT_CODE;
+
+/**
+ * Runs requests against Rex and keeps the registry of terminals this session opened;
+ * send and close resolve their target there only. One rex call per request, one per input for send.
+ */
+function makeTerminals(
+	commandLine: RexCommandLine["Service"],
+	environment: TerminalEnvironment,
+	timing: Timing = DEFAULT_TIMING,
+) {
+	const decoded = <Decoded>(
+		commandArguments: readonly string[],
+		decode: (standardOutput: string) => Result.Result<Decoded, string>,
+	) =>
+		Effect.flatMap(commandLine.run(commandArguments), (standardOutput) =>
+			Result.match(decode(standardOutput), {
+				onFailure: (reason) => Effect.fail(new UnexpectedOutput({ commandArguments, reason })),
+				onSuccess: Effect.succeed,
+			}));
+
+	const statusOfBlock = (block: string) => decoded(callArguments(block, "program_status"), statusOf);
+	const processOfBlock = (block: string) => decoded(callArguments(block, "process"), processOf);
+	const portsOfBlock = (block: string) => decoded(callArguments(block, "ports"), portsOf);
+	const screen = (block: string) => commandLine.run(captureArguments(block));
+
+	const tail = (block: string) =>
+		Effect.map(screen(block), (text) => {
+			const shown = lastLines(text, TAIL_LINES);
+
+			return shown.cutFrom === undefined ? shown.text : omittedNote(shown) + shown.text;
+		});
+
+	/**
+	 * Polls `probe` every pollMilliseconds until it yields a value or `timeoutMilliseconds`
+	 * passes (undefined then). Bounded by the deadline; Pi's abort interrupts the sleep.
+	 */
+	const poll = <Hit, Failure>(probe: Effect.Effect<Hit | undefined, Failure>, timeoutMilliseconds: number) =>
+		Effect.gen(function* () {
+			const deadline = (yield* Clock.currentTimeMillis) + timeoutMilliseconds;
+
+			while (true) {
+				const hit = yield* probe;
+
+				if (hit !== undefined)
+					return hit;
+
+				if ((yield* Clock.currentTimeMillis) >= deadline)
+					return undefined;
+
+				yield* Effect.sleep(timing.pollMilliseconds);
+			}
+		});
+
+	/** Polls the agent's status after an input until the turn settles (see `Turn`). */
+	const settleTurn = (target: Opened, settle: Settle, lastReportAt: number) =>
+		Effect.gen(function* () {
+			let turn: Turn = { kind: "Sent" };
+			let last: AgentStatus | undefined;
+
+			const stallAt = (yield* Clock.currentTimeMillis) + timing.stallMilliseconds;
+
+			const probe = Effect.gen(function* () {
+				last = yield* statusOfBlock(target.block);
+
+				if (turn.kind === "Settled" || turn.kind === "Stalled")
+					return turn;
+
+				const now = yield* Clock.currentTimeMillis;
+
+				turn = stepTurn(turn, last, { states: settle.states, sentAt: lastReportAt, isPastStall: now >= stallAt });
+
+				return turn.kind === "Settled" || turn.kind === "Stalled" ? turn : undefined;
+			});
+
+			const end = yield* poll(probe, settle.timeoutMilliseconds);
+
+			if (end === undefined) {
+				return yield* new WaitTimedOut({
+					action: "send",
+					label: target.label,
+					awaited: `state ${settle.states.join(" or ")}`,
+					seconds: settle.timeoutMilliseconds / 1000,
+					last: describeStatus(last),
+				});
+			}
+
+			if (end.kind === "Stalled") {
+				return yield* new PromptStalled({
+					label: target.label,
+					seconds: timing.stallMilliseconds / 1000,
+					last: describeStatus(last),
+				});
+			}
+
+			return end.status;
+		});
+
+	return Effect.gen(function* () {
+		const registry = yield* Ref.make<Registry>(new Map());
+
+		/**
+		 * The pane `target` names: a terminal this session opened (by label or id), else a pane in Pi's session as
+		 * the rex CLI reads targets (id, id ending, label). A full block id outside the session passes through.
+		 * One `rex block ls` call when the registry misses.
+		 */
+		const resolve = (action: Targeted, target: string) =>
+			Effect.gen(function* () {
+				const found = findOpened(yield* Ref.get(registry), target);
+
+				if (found !== undefined)
+					return found;
+
+				if (environment.here === undefined) {
+					if (isBlockId(target))
+						return { block: target, label: target };
+
+					return yield* new NoSuchPane({ action, target, panes: [] });
+				}
+
+				const panes: readonly Pane[] = yield* decoded(listArguments(environment.here), panesOf);
+				const match = matchPane(panes, target);
+
+				switch (match.kind) {
+					case "Found":
+						return { block: match.pane.block, label: match.pane.label || match.pane.block };
+
+					case "Ambiguous":
+						return yield* new AmbiguousPane({ action, target, panes: match.panes });
+
+					case "None":
+						if (isBlockId(target) && target.length > FULL_IDENTIFIER_MINIMUM_LENGTH)
+							return { block: target, label: target };
+
+						return yield* new NoSuchPane({ action, target, panes });
+
+					default:
+						return absurd<never>(match);
+				}
+			});
+
+		/** What the last poll of a wait saw, for the error when the wait runs out. */
+		type Progress = { last: string };
+
+		const probeExit = (target: Opened, progress: Progress) =>
+			processOfBlock(target.block).pipe(
+				Effect.map((information): WaitEnd | undefined => {
+					progress.last = information.foreground === undefined ? "running" : `running ${information.foreground}`;
+
+					return information.exit === undefined ? undefined : { kind: "Exited", exit: information.exit };
+				}),
+				Effect.catchIf(
+					(error): error is RexFailed => error instanceof RexFailed && isNotFound(error),
+					() => Effect.succeed<WaitEnd>({ kind: "Closed" }),
+				),
+			);
+
+		const probeOutput = (target: Opened, pattern: RegExp, progress: Progress) =>
+			Effect.map(screen(target.block), (text): WaitEnd | undefined => {
+				const match = pattern.exec(text);
+
+				progress.last = "no match";
+
+				if (match === null)
+					return undefined;
+
+				const start = text.lastIndexOf("\n", match.index) + 1;
+				const end = text.indexOf("\n", match.index);
+
+				return { kind: "Matched", line: text.slice(start, end === -1 ? undefined : end) };
+			});
+
+		const probeState = (target: Opened, states: readonly string[], progress: Progress) =>
+			Effect.map(statusOfBlock(target.block), (status): WaitEnd | undefined => {
+				progress.last = describeStatus(status);
+
+				return status !== undefined && states.includes(status.state) ? { kind: "Reached", status } : undefined;
+			});
+
+		const probePort = (target: Opened, port: number | "any", progress: Progress) =>
+			Effect.all([portsOfBlock(target.block), processOfBlock(target.block)]).pipe(
+				Effect.map(([ports, information]): WaitEnd | undefined => {
+					if (matchingListeners(ports, port).length > 0)
+						return { kind: "Listening", listeners: ports.listeners };
+
+					if (information.exit !== undefined)
+						return { kind: "ExitedFirst", exit: information.exit };
+
+					const seen = `listening on ${describeListeners(ports.listeners)}`;
+
+					progress.last = ports.isPartial
+						? `${seen}; Rex could not look at every process, so the port may be open`
+						: seen;
+
+					return undefined;
+				}),
+				Effect.catchIf(
+					(error): error is RexFailed => error instanceof RexFailed && isNotFound(error),
+					() => Effect.succeed<WaitEnd>({ kind: "Closed" }),
+				),
+			);
+
+		const probeCondition = (
+			target: Opened,
+			condition: Condition,
+			progress: Progress,
+		): Effect.Effect<WaitEnd | undefined, TerminalError> => {
+			switch (condition.kind) {
+				case "Exit":
+					return probeExit(target, progress);
+
+				case "Output":
+					return probeOutput(target, condition.pattern, progress);
+
+				case "State":
+					return probeState(target, condition.states, progress);
+
+				case "Port":
+					return probePort(target, condition.port, progress);
+
+				default:
+					return absurd(condition);
+			}
+		};
+
+		const waitFor = (target: Opened, condition: Condition, timeoutMilliseconds: number) =>
+			Effect.gen(function* () {
+				const progress: Progress = { last: "nothing yet" };
+				const end = yield* poll(probeCondition(target, condition, progress), timeoutMilliseconds);
+
+				if (end === undefined) {
+					return yield* new WaitTimedOut({
+						action: "wait",
+						label: target.label,
+						awaited: describeCondition(condition),
+						seconds: timeoutMilliseconds / 1000,
+						last: progress.last,
+					});
+				}
+
+				return end;
+			});
+
+		/** Like `resolve`, refusing Pi's own pane. */
+		const resolveOther = (action: "send" | "rename" | "close", target: string) =>
+			Effect.gen(function* () {
+				const found = yield* resolve(action, target);
+
+				if (found.block === environment.here?.block)
+					return yield* new OwnPane({ action, block: found.block });
+
+				return found;
+			});
+
+		const forget = (block: string) =>
+			Ref.update(registry, (current) => new Map([...current].filter(([identifier]) => identifier !== block)));
+
+		const run = Effect.fn("rex.request")(function* (request: TerminalRequest) {
+			yield* Effect.annotateCurrentSpan({ "rex.action": request.kind });
+
+			switch (request.kind) {
+				case "Open": {
+					if (environment.here === undefined)
+						return yield* new NotInRex({ action: "open" });
+
+					const taken = findOpened(yield* Ref.get(registry), request.label);
+
+					if (taken !== undefined)
+						return yield* new LabelTaken({ label: request.label, block: taken.block });
+
+					// A float lands over Pi's window, not whichever one the user is viewing.
+					const window = request.placement === "float"
+						? windowOf(yield* commandLine.run(viewArguments(environment.here)), environment.here.block)
+						: undefined;
+
+					const standardOutput = yield* commandLine.run(
+						openArguments(request, environment.here, environment.shell, window, environment.inherited),
+					);
+
+					const block = openedBlock(standardOutput);
+
+					if (block === undefined)
+						return yield* new OpenUncertain({ label: request.label, standardOutput });
+
+					const entry: Opened = { block, label: request.label };
+
+					yield* Ref.update(registry, (current) => new Map([...current, [block, entry]]));
+
+					const view = request.focus ? "focused" : "in the background";
+
+					return reply(
+						[
+							`Opened ${describePlacement(request)} "${request.label}" (${block}) in ${request.cwd}, ${view}.`,
+							` Pass block "${request.label}" to read, send or close.`,
+						].join(""),
+						{ ...entry, placement: request.placement },
+					);
+				}
+
+				case "Read": {
+					const { block } = yield* resolve("read", request.target);
+					const shown = lastLines(yield* screen(block), request.lines);
+
+					return reply(omittedNote(shown) + shown.text, { block, omitted: shown.omitted });
+				}
+
+				case "Send": {
+					const target = yield* resolveOther("send", request.target);
+					const settle = request.settle;
+					const before = settle === undefined ? undefined : yield* statusOfBlock(target.block);
+					const lastReportAt = before?.updatedAt ?? 0;
+
+					for (const input of request.inputs)
+						yield* commandLine.run(sendArguments(target.block, input));
+
+					if (settle === undefined)
+						return reply(`Sent to "${target.label}". Read it to see the effect.`, { ...target });
+
+					const status = yield* settleTurn(target, settle, lastReportAt);
+					const text = yield* tail(target.block);
+
+					return reply(
+						`"${target.label}" settled: ${describeStatus(status)}. Last ${TAIL_LINES} lines:\n${text}`,
+						{ ...target, state: status.state },
+					);
+				}
+
+				case "Wait": {
+					const target = yield* resolve("wait", request.target);
+					const end = yield* waitFor(target, request.condition, request.timeoutMilliseconds);
+					const head = describeWaitEnd(target.label, end, request.condition);
+
+					if (end.kind === "Closed") {
+						yield* forget(target.block);
+
+						return reply(head, { ...target, end: end.kind });
+					}
+
+					const text = yield* tail(target.block);
+
+					return reply(`${head} Last ${TAIL_LINES} lines:\n${text}`, { ...target, end: end.kind });
+				}
+
+				case "Status": {
+					const target = yield* resolve("status", request.target);
+
+					const [status, information] = yield* Effect.all([
+						statusOfBlock(target.block),
+						processOfBlock(target.block),
+					]);
+
+					const program = information.exit === undefined
+						? `running ${information.foreground ?? "(unknown)"}`
+						: `exited ${information.exit.code}`;
+
+					return reply(
+						`"${target.label}" (${target.block}): ${describeStatus(status)}; ${program}.`,
+						{ ...target, state: status?.state, foreground: information.foreground, exit: information.exit?.code },
+					);
+				}
+
+				case "List": {
+					if (environment.here === undefined)
+						return yield* new NotInRex({ action: "list" });
+
+					const here = environment.here;
+					const panes = yield* decoded(listArguments(here), panesOf);
+					const mine = yield* Ref.get(registry);
+					const shown = panes.slice(0, MAXIMUM_LISTED_PANES);
+
+					const lines = yield* Effect.forEach(shown, (pane) =>
+						Effect.gen(function* () {
+							const status = pane.isTerminal ? yield* statusOfBlock(pane.block) : undefined;
+							const ours = mine.get(pane.block);
+							const who = pane.block === here.block ? " (this Pi)" : ours === undefined ? "" : " (opened here)";
+
+							return `- ${ours?.label ?? pane.label} ${pane.block}${who}: ${describeStatus(status)}`;
+						}), { concurrency: LIST_CONCURRENCY });
+
+					const more = panes.length > shown.length ? `\n[${panes.length - shown.length} more panes not shown]` : "";
+
+					return reply(`${panes.length} panes in this session:\n${lines.join("\n")}${more}`, { count: panes.length });
+				}
+
+				case "Rename": {
+					const target = yield* resolveOther("rename", request.target);
+					const taken = findOpened(yield* Ref.get(registry), request.label);
+
+					if (taken !== undefined && taken.block !== target.block)
+						return yield* new LabelTaken({ label: request.label, block: taken.block });
+
+					yield* commandLine.run(renameArguments(target.block, request.label));
+
+					const entry: Opened = { block: target.block, label: request.label };
+
+					yield* Ref.update(registry, (current) => new Map([...current, [target.block, entry]]));
+
+					return reply(`Renamed "${target.label}" to "${request.label}".`, { ...entry });
+				}
+
+				case "Focus": {
+					const target = yield* resolve("focus", request.target);
+
+					yield* commandLine.run(focusArguments(target.block));
+
+					return reply(`Focused "${target.label}".`, { ...target });
+				}
+
+				case "Close": {
+					const target = yield* resolveOther("close", request.target);
+
+					const closed = yield* commandLine.run(closeArguments(target.block)).pipe(
+						Effect.as(true),
+						Effect.catchIf(isNotFound, () => Effect.succeed(false)),
+					);
+
+					yield* forget(target.block);
+
+					return reply(closed ? `Closed "${target.label}".` : `"${target.label}" was already closed.`, { ...target });
+				}
+
+				default:
+					return absurd<never>(request);
+			}
+		});
+
+		return Terminals.of({ run });
+	});
+}
+
+export class Terminals extends Context.Service<Terminals, {
+	readonly run: (request: TerminalRequest) => Effect.Effect<Reply, TerminalError>;
+}>()("rex/Terminals") {
+	public static readonly make = makeTerminals;
+
+	public static readonly layer = Layer.effect(
+		Terminals,
+		Effect.flatMap(RexCommandLine, (commandLine) => Terminals.make(commandLine, environmentFrom(process.env))),
+	).pipe(Layer.provide(RexCommandLine.layer));
+}

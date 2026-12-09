@@ -1,0 +1,116 @@
+import type { OpenRequest } from "~/utilities/types";
+
+import { assert, describe, it } from "@effect/vitest";
+
+import { captureArguments, openArguments, sendArguments } from "~/utilities/command-arguments";
+
+const here = { session: "session:s", block: "block:pi" };
+
+const tabRequest: OpenRequest = {
+	kind: "Open",
+	program: { kind: "Command", command: "pnpm dev" },
+	cwd: "/repo",
+	label: "dev",
+	placement: "tab",
+	focus: false,
+};
+
+describe("openArguments", () => {
+	it("opens a tab in Pi's session, a split beside Pi's block", () => {
+		assert.deepStrictEqual(openArguments(tabRequest, here, "/bin/zsh", undefined), [
+			"run",
+			"--json",
+			"--focus=false",
+			"--label",
+			"dev",
+			"-c",
+			"/repo",
+			"-s",
+			"session:s",
+			"--interactive",
+			"--keep-open",
+			"--",
+			"/bin/zsh",
+			"-c",
+			"pnpm dev",
+		]);
+
+		assert.includeMembers([...openArguments({ ...tabRequest, placement: "below" }, here, "/bin/zsh", undefined)], [
+			"--split",
+			"below",
+			"-b",
+			"block:pi",
+		]);
+	});
+
+	it("floats over the given window through session.new_layer, keeping a command's terminal open", () => {
+		const request: OpenRequest = { ...tabRequest, program: { kind: "Command", command: "htop" }, label: "top" };
+		const commandArguments = openArguments({ ...request, placement: "float" }, here, "/bin/zsh", "window:pi");
+
+		assert.deepStrictEqual(commandArguments.slice(0, 5), ["api", "call", "-s", "session:s", "session.new_layer"]);
+
+		assert.deepStrictEqual(JSON.parse(commandArguments[5] ?? ""), {
+			window_id: "window:pi",
+			bounds: [0.1, 0.1, 0.8, 0.8],
+			focus: false,
+			layout: {
+				block: {
+					flavor: "com.superlogical.terminal.shell",
+					label: "top",
+					options: {
+						cwd: "/repo",
+						command: ["/bin/zsh", "-c", "htop"],
+						interactive: true,
+						exit: { on_completion: false },
+					},
+				},
+			},
+		});
+
+		// Without a window, the server picks the active one.
+		const shell: OpenRequest = { ...tabRequest, program: { kind: "Shell" }, placement: "float" };
+
+		assert.notProperty(JSON.parse(openArguments(shell, here, "/bin/zsh", undefined)[5] ?? ""), "window_id");
+	});
+
+	it("never lets text read as a flag", () => {
+		assert.deepStrictEqual(sendArguments("block:b", { kind: "Text", text: "-rf" }), [
+			"send",
+			"-b",
+			"block:b",
+			"--",
+			"-rf",
+		]);
+
+		assert.deepStrictEqual(sendArguments("block:b", { kind: "Keys", keys: ["ctrl+c"] }), [
+			"send-key",
+			"-b",
+			"block:b",
+			"--",
+			"ctrl+c",
+		]);
+	});
+
+	it("always names the block it captures", () => {
+		assert.deepStrictEqual(captureArguments("block:b").slice(0, 3), ["capture", "-b", "block:b"]);
+	});
+});
+
+describe("open passes Pi's configuration directory on", () => {
+	it("as --env for a tab or split, and as options.env for a float", () => {
+		const program = { kind: "Command", command: "pi" } as const;
+		const request: OpenRequest = { ...tabRequest, program, label: "a", placement: "right" };
+		const inherited = { PI_CODING_AGENT_DIR: "/demo/agent" };
+		const run = openArguments(request, here, "/bin/zsh", undefined, inherited);
+		const floating = openArguments({ ...request, placement: "float" }, here, "/bin/zsh", undefined, inherited);
+		const float = JSON.parse(floating[5] ?? "");
+
+		assert.deepStrictEqual(run.slice(run.indexOf("--env"), run.indexOf("--env") + 2), [
+			"--env",
+			"PI_CODING_AGENT_DIR=/demo/agent",
+		]);
+
+		assert.deepStrictEqual(float.layout.block.options.env, inherited);
+		assert.notInclude([...openArguments(request, here, "/bin/zsh", undefined)], "--env");
+	});
+});

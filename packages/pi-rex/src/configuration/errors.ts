@@ -1,0 +1,155 @@
+import type { Action, Pane } from "~/utilities/types";
+
+import * as Data from "effect/Data";
+
+import { COMMAND_TIMEOUT_MILLISECONDS } from "./settings";
+
+type Targeted = "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+
+function describePanes(panes: readonly Pane[]): string {
+	return panes.length === 0 ? "none" : panes.map((pane) => `${pane.label || "(no label)"} ${pane.block}`).join(", ");
+}
+
+/** The parameters of a `rex` call do not describe a request. */
+export class InvalidRequest extends Data.TaggedError("InvalidRequest")<{
+	readonly action: Action;
+	readonly reason: string;
+}> {
+	public override get message() {
+		return `rex ${this.action}: ${this.reason}`;
+	}
+}
+
+/** A rex CLI call exited nonzero, timed out, was aborted or failed to start. */
+export class RexFailed extends Data.TaggedError("RexFailed")<{
+	readonly commandArguments: readonly string[];
+	readonly code: number;
+	readonly standardError: string;
+	readonly killed: boolean;
+}> {
+	public override get message() {
+		const reason = this.killed
+			? `stopped after ${COMMAND_TIMEOUT_MILLISECONDS / 1000} s or by an abort`
+			: `exited ${this.code}`;
+
+		return `rex ${this.commandArguments.join(" ")} ${reason}: ${this.standardError.trim() || "(no stderr)"}`;
+	}
+}
+
+export class NotInRex extends Data.TaggedError("NotInRex")<{ readonly action: "open" | "list" }> {
+	public override get message() {
+		return [
+			`rex ${this.action}: this Pi does not run in a Rex terminal (REX_BLOCK is unset),`,
+			" so it has no session to work in. Start Pi from a Rex terminal.",
+		].join("");
+	}
+}
+
+/** Rex answered a call with output its schema does not describe: a Rex version this tool does not know. */
+export class UnexpectedOutput extends Data.TaggedError("UnexpectedOutput")<{
+	readonly commandArguments: readonly string[];
+	readonly reason: string;
+}> {
+	public override get message() {
+		return [
+			`rex ${this.commandArguments.join(" ")}: output did not decode (${this.reason.slice(0, 300)}).`,
+			" Check `rex version`; this tool may need updating for it.",
+		].join("");
+	}
+}
+
+/** The wait ran out; nothing was stopped, and the condition may still come. */
+export class WaitTimedOut extends Data.TaggedError("WaitTimedOut")<{
+	readonly action: "wait" | "send";
+	readonly label: string;
+	readonly awaited: string;
+	readonly seconds: number;
+	readonly last: string;
+}> {
+	public override get message() {
+		return [
+			`rex ${this.action}: "${this.label}" did not reach ${this.awaited} within ${this.seconds} s`,
+			` (last: ${this.last}). Nothing was stopped; wait again with a longer timeout, or read it.`,
+		].join("");
+	}
+}
+
+/** No status report followed the input, so it may not have reached an agent. */
+export class PromptStalled extends Data.TaggedError("PromptStalled")<{
+	readonly label: string;
+	readonly seconds: number;
+	readonly last: string;
+}> {
+	public override get message() {
+		return [
+			`rex send: "${this.label}" reported no new status within ${this.seconds} s of the input`,
+			` (last: ${this.last}), so the input was typed but may not have started a turn:`,
+			" the pane may not run an agent that reports status, or it was busy. Read it before sending again.",
+		].join("");
+	}
+}
+
+export class NoSuchPane extends Data.TaggedError("NoSuchPane")<{
+	readonly action: Targeted;
+	readonly target: string;
+	readonly panes: readonly Pane[];
+}> {
+	public override get message() {
+		return [
+			`rex ${this.action}: no pane "${this.target}" in this session (panes: ${describePanes(this.panes)}).`,
+			" Pass a label, a block id, or an id ending from `list`.",
+		].join("");
+	}
+}
+
+export class AmbiguousPane extends Data.TaggedError("AmbiguousPane")<{
+	readonly action: Targeted;
+	readonly target: string;
+	readonly panes: readonly Pane[];
+}> {
+	public override get message() {
+		return [
+			`rex ${this.action}: "${this.target}" names ${this.panes.length} panes (${describePanes(this.panes)}).`,
+			" Pass a full block id.",
+		].join("");
+	}
+}
+
+/** Pi typing into, renaming or closing its own pane would cut off the session doing it. */
+export class OwnPane extends Data.TaggedError("OwnPane")<{
+	readonly action: "send" | "rename" | "close";
+	readonly block: string;
+}> {
+	public override get message() {
+		return [
+			`rex ${this.action}: ${this.block} is this Pi's own pane;`,
+			` ${this.action} reaches every pane but this one.`,
+		].join("");
+	}
+}
+
+export class LabelTaken extends Data.TaggedError("LabelTaken")<{
+	readonly label: string;
+	readonly block: string;
+}> {
+	public override get message() {
+		return [
+			`rex open: label "${this.label}" already names ${this.block}, which this session opened.`,
+			" Pick another label, or close that one first.",
+		].join("");
+	}
+}
+
+/** `rex run` succeeded but printed no block id: a terminal may have opened. */
+export class OpenUncertain extends Data.TaggedError("OpenUncertain")<{
+	readonly label: string;
+	readonly standardOutput: string;
+}> {
+	public override get message() {
+		return [
+			`rex open: rex run exited 0 but printed no block id (${this.standardOutput.trim().slice(0, 200) || "empty"}),`,
+			` so a terminal labelled "${this.label}" may be open and untracked.`,
+			" Check with `rex block ls` before opening again.",
+		].join("");
+	}
+}
