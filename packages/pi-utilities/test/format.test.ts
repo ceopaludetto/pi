@@ -45,6 +45,11 @@ describe("formatTokenCount", () => {
 	test("formats large counts correctly", () => {
 		expect(formatTokenCount(100000)).toBe("100.0k");
 	});
+
+	test("formats counts in the millions with one decimal place", () => {
+		expect(formatTokenCount(1_000_000)).toBe("1.0M");
+		expect(formatTokenCount(1_250_000)).toBe("1.3M");
+	});
 });
 
 describe("formatProviderName", () => {

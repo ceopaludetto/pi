@@ -23,11 +23,11 @@ The order of the modules on each side comes from
 | `status:<key>` | The text another extension published with `ctx.ui.setStatus(key, text)` |
 
 A status module renders nothing while its extension has no status, so it can stay in the layout. For example, this puts
-the status of an extension that calls `ctx.ui.setStatus("rex-watch", ...)` next to the model:
+the status of an extension that calls `ctx.ui.setStatus("rex", ...)` next to the model:
 
 ```json
 {
-	"right": ["status:rex-watch", "model", "tokens"]
+	"right": ["status:rex", "model", "tokens"]
 }
 ```
 
