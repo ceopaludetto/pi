@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import { defineConfig } from "vite-plus";
 
 // @keep-sorted
@@ -10,5 +12,13 @@ export default defineConfig({
 		format: ["cjs", "esm"],
 		publint: true,
 		sourcemap: true,
+	},
+	resolve: {
+		alias: {
+			"~": fileURLToPath(new URL("./src", import.meta.url)),
+		},
+	},
+	test: {
+		include: ["test/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
 	},
 });
