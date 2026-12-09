@@ -1,4 +1,4 @@
-import type { AgentState, Condition, Input, NonEmpty, Program, Request } from "./types";
+import type { AgentState, Condition, Input, NonEmpty, Program, Request, WatchOptions } from "./types";
 import type { RexParameters } from "~/configuration/parameters";
 
 import { absurd } from "effect/Function";
@@ -8,6 +8,7 @@ import { InvalidRequest } from "~/configuration/errors";
 import {
 	DEFAULT_REPORT_LINES,
 	DEFAULT_SCREEN_LINES,
+	DEFAULT_START_TIMEOUT_MILLISECONDS,
 	DEFAULT_WAIT_TIMEOUT_MILLISECONDS,
 	DEFAULT_WATCH_TIMEOUT_MILLISECONDS,
 	SETTLED_STATES,
@@ -15,7 +16,21 @@ import {
 
 /** The parameters each action reads; any other one set is a mistake worth reporting. */
 const FIELDS: { readonly [Action in RexParameters["action"]]: readonly (keyof RexParameters)[] } = {
-	open: ["action", "command", "cwd", "label", "placement", "focus", "tab", "anchor"],
+	open: [
+		"action",
+		"command",
+		"cwd",
+		"label",
+		"placement",
+		"focus",
+		"tab",
+		"anchor",
+		"prompt",
+		"startTimeout",
+		"watch",
+		"lines",
+		"timeout",
+	],
 	read: ["action", "block", "lines"],
 	send: ["action", "block", "text", "keys", "wait", "states", "timeout"],
 	wait: ["action", "block", "pattern", "regex", "port", "states", "timeout"],
@@ -23,8 +38,9 @@ const FIELDS: { readonly [Action in RexParameters["action"]]: readonly (keyof Re
 	list: ["action"],
 	rename: ["action", "block", "label", "tab"],
 	focus: ["action", "block"],
-	close: ["action", "block"],
-	watch: ["action", "block", "lines", "timeout"],
+	close: ["action", "block", "tab", "force"],
+	watch: ["action", "block", "blocks", "lines", "timeout"],
+	move: ["action", "block", "anchor", "placement"],
 };
 
 /** Characters a literal pattern escapes to match itself in a RegExp. */
@@ -49,11 +65,32 @@ function readsOf(action: RexParameters["action"]): string {
 	return FIELDS[action].slice(1).join(", ") || "nothing else";
 }
 
-/** The entries of `fields` that are set, so an unset parameter leaves no key in the request. */
-function present(fields: Readonly<Record<string, string | undefined>>): Record<string, string> {
-	const set = Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined);
+type Field = string | number | boolean | WatchOptions | undefined;
 
-	return Object.fromEntries(set);
+/** The entries of `fields` that are set, so an unset parameter leaves no key in the request. */
+function present<Fields extends Readonly<Record<string, Field>>>(fields: Fields): Fields {
+	return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Fields;
+}
+
+/** The tab parameter is a name for open and rename, and a flag for close. */
+function isFlag(tab: string | boolean | undefined): tab is boolean {
+	return tab === true || tab === false;
+}
+
+function startTimeoutMilliseconds(parameters: RexParameters): number | undefined {
+	if (parameters.prompt === undefined)
+		return undefined;
+
+	return parameters.startTimeout === undefined
+		? DEFAULT_START_TIMEOUT_MILLISECONDS
+		: parameters.startTimeout * 1000;
+}
+
+function watchOptions(parameters: RexParameters): WatchOptions {
+	return {
+		lines: parameters.lines ?? DEFAULT_REPORT_LINES,
+		timeoutMilliseconds: timeoutMilliseconds(parameters, DEFAULT_WATCH_TIMEOUT_MILLISECONDS),
+	};
 }
 
 function nonEmpty<Item>(items: readonly Item[] | undefined): NonEmpty<Item> | undefined {
@@ -135,11 +172,20 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 		case "open": {
 			const placement = parameters.placement ?? "tab";
 
+			if (isFlag(parameters.tab))
+				return invalid("tab is the name of the new tab, as text.");
+
 			if (parameters.tab !== undefined && placement !== "tab")
 				return invalid("tab applies only with placement: tab.");
 
 			if (parameters.anchor !== undefined && placement !== "right" && placement !== "below")
 				return invalid("anchor applies only with placement: right or below.");
+
+			if (parameters.startTimeout !== undefined && parameters.prompt === undefined)
+				return invalid("startTimeout applies only with prompt.");
+
+			if (parameters.watch !== true && (parameters.lines !== undefined || parameters.timeout !== undefined))
+				return invalid("lines and timeout apply only with watch: true.");
 
 			const program: Program = parameters.command === undefined
 				? { kind: "Shell" }
@@ -152,7 +198,13 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 				label: parameters.label ?? defaultLabel(program),
 				placement,
 				focus: parameters.focus ?? false,
-				...present({ tab: parameters.tab, anchor: parameters.anchor }),
+				...present({
+					tab: isFlag(parameters.tab) ? undefined : parameters.tab,
+					anchor: parameters.anchor,
+					prompt: parameters.prompt,
+					startTimeoutMilliseconds: startTimeoutMilliseconds(parameters),
+					watch: parameters.watch === true ? watchOptions(parameters) : undefined,
+				}),
 			});
 		}
 
@@ -222,25 +274,74 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 			if (block === undefined)
 				return needBlock();
 
+			if (isFlag(parameters.tab))
+				return invalid("tab is the new name of the tab, as text.");
+
 			return parameters.label === undefined && parameters.tab === undefined
 				? invalid("label or tab is required: the new name of the pane or of its tab.")
-				: succeed({ kind: "Rename", target: block, ...present({ label: parameters.label, tab: parameters.tab }) });
+				: succeed({
+						kind: "Rename",
+						target: block,
+						...present({ label: parameters.label, tab: isFlag(parameters.tab) ? undefined : parameters.tab }),
+					});
 
 		case "focus":
 			return block === undefined ? needBlock() : succeed({ kind: "Focus", target: block });
 
-		case "close":
-			return block === undefined ? needBlock() : succeed({ kind: "Close", target: block });
+		case "close": {
+			if (block === undefined)
+				return needBlock();
 
-		case "watch":
-			return block === undefined
-				? needBlock()
+			if (parameters.tab !== undefined && !isFlag(parameters.tab))
+				return invalid("tab must be true to close the tab; name a tab with open or rename.");
+
+			if (parameters.force !== undefined && parameters.tab !== true)
+				return invalid("force applies only with tab: true.");
+
+			return succeed({
+				kind: "Close",
+				target: block,
+				...present({
+					tab: parameters.tab === true ? true : undefined,
+					force: parameters.force === true ? true : undefined,
+				}),
+			});
+		}
+
+		case "move": {
+			if (block === undefined)
+				return needBlock();
+
+			if (parameters.anchor === undefined)
+				return invalid("anchor is required: the pane to move next to.");
+
+			const placement = parameters.placement ?? "right";
+
+			if (placement !== "right" && placement !== "below")
+				return invalid("placement must be right or below.");
+
+			return block === parameters.anchor
+				? invalid("block and anchor name the same pane.")
+				: succeed({ kind: "Move", target: block, anchor: parameters.anchor, placement });
+		}
+
+		case "watch": {
+			const targets = nonEmpty(parameters.blocks);
+
+			if (block !== undefined && targets !== undefined)
+				return invalid("set one of block or blocks.");
+
+			const watched = targets ?? (block === undefined ? undefined : ([block] as const));
+
+			return watched === undefined
+				? invalid("block or blocks is required: the labels given at open, or block ids.")
 				: succeed({
 						kind: "Watch",
-						target: block,
+						targets: watched,
 						lines: parameters.lines ?? DEFAULT_REPORT_LINES,
 						timeoutMilliseconds: timeoutMilliseconds(parameters, DEFAULT_WATCH_TIMEOUT_MILLISECONDS),
 					});
+		}
 
 		default:
 			return absurd(action);

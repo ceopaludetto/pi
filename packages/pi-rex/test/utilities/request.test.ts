@@ -65,7 +65,7 @@ describe("parseRequest", () => {
 	it("rejects a parameter the action does not read, naming the ones it does", () => {
 		assert.strictEqual(
 			reason({ action: "close", block: "dev", text: "x" }),
-			"rex close: text not used by close; it reads block.",
+			"rex close: text not used by close; it reads block, tab, force.",
 		);
 	});
 
@@ -158,23 +158,23 @@ describe("parseRequest: wait, send with wait, watch and the herdr-parity actions
 	it("watches with the lines of a report and the total time, by default 18 lines and 50 minutes", () => {
 		assert.deepStrictEqual(parsed({ action: "watch", block: "agent" }), {
 			kind: "Watch",
-			target: "agent",
+			targets: ["agent"],
 			lines: 18,
 			timeoutMilliseconds: 3_000_000,
 		});
 
 		assert.deepStrictEqual(parsed({ action: "watch", block: "agent", lines: 40, timeout: 120 }), {
 			kind: "Watch",
-			target: "agent",
+			targets: ["agent"],
 			lines: 40,
 			timeoutMilliseconds: 120_000,
 		});
 
-		assert.include(reason({ action: "watch" }), "block is required");
+		assert.include(reason({ action: "watch" }), "block or blocks is required");
 
 		assert.strictEqual(
 			reason({ action: "watch", block: "agent", states: ["done"] }),
-			"rex watch: states not used by watch; it reads block, lines, timeout.",
+			"rex watch: states not used by watch; it reads block, blocks, lines, timeout.",
 		);
 	});
 
@@ -245,6 +245,129 @@ describe("parseRequest: wait, send with wait, watch and the herdr-parity actions
 			reason({ action: "rename", block: "a" }),
 			"rex rename: label or tab is required: the new name of the pane or of its tab.",
 		);
+	});
+
+	it("watches several panes, from block or blocks but not both", () => {
+		assert.deepStrictEqual(parsed({ action: "watch", blocks: ["A1", "A2"], lines: 5 }), {
+			kind: "Watch",
+			targets: ["A1", "A2"],
+			lines: 5,
+			timeoutMilliseconds: 3_000_000,
+		});
+
+		assert.strictEqual(
+			reason({ action: "watch", block: "A1", blocks: ["A2"] }),
+			"rex watch: set one of block or blocks.",
+		);
+	});
+
+	it("moves a pane next to another, right by default, and needs the anchor", () => {
+		assert.deepStrictEqual(parsed({ action: "move", block: "A2", anchor: "A1" }), {
+			kind: "Move",
+			target: "A2",
+			anchor: "A1",
+			placement: "right",
+		});
+
+		assert.deepStrictEqual(parsed({ action: "move", block: "A2", anchor: "A1", placement: "below" }), {
+			kind: "Move",
+			target: "A2",
+			anchor: "A1",
+			placement: "below",
+		});
+
+		assert.include(reason({ action: "move", block: "A2" }), "anchor is required");
+		assert.include(reason({ action: "move", anchor: "A1" }), "block is required");
+
+		assert.strictEqual(
+			reason({ action: "move", block: "A2", anchor: "A1", placement: "tab" }),
+			"rex move: placement must be right or below.",
+		);
+
+		assert.strictEqual(
+			reason({ action: "move", block: "A1", anchor: "A1" }),
+			"rex move: block and anchor name the same pane.",
+		);
+
+		assert.include(reason({ action: "move", block: "A2", anchor: "A1", focus: true }), "focus not used by move");
+	});
+
+	it("closes a tab with tab: true, and force only with it", () => {
+		assert.deepStrictEqual(parsed({ action: "close", block: "A1", tab: true }), {
+			kind: "Close",
+			target: "A1",
+			tab: true,
+		});
+
+		assert.deepStrictEqual(parsed({ action: "close", block: "A1", tab: true, force: true }), {
+			kind: "Close",
+			target: "A1",
+			tab: true,
+			force: true,
+		});
+
+		assert.deepStrictEqual(parsed({ action: "close", block: "A1", tab: false }), { kind: "Close", target: "A1" });
+		assert.include(reason({ action: "close", block: "A1", force: true }), "force applies only with tab: true");
+		assert.include(reason({ action: "close", block: "A1", tab: "Wave" }), "tab must be true");
+	});
+
+	it("starts an agent with a prompt and watches it, with their own timings", () => {
+		assert.deepStrictEqual(parsed({ action: "open", command: "pi", label: "A1", prompt: "Go" }), {
+			kind: "Open",
+			program: { kind: "Command", command: "pi" },
+			cwd: "/repo",
+			label: "A1",
+			placement: "tab",
+			focus: false,
+			prompt: "Go",
+			startTimeoutMilliseconds: 120_000,
+		});
+
+		assert.deepStrictEqual(
+			parsed({
+				action: "open",
+				command: "pi",
+				label: "A1",
+				prompt: "Go",
+				startTimeout: 30,
+				watch: true,
+				lines: 40,
+				timeout: 900,
+			}),
+			{
+				kind: "Open",
+				program: { kind: "Command", command: "pi" },
+				cwd: "/repo",
+				label: "A1",
+				placement: "tab",
+				focus: false,
+				prompt: "Go",
+				startTimeoutMilliseconds: 30_000,
+				watch: { lines: 40, timeoutMilliseconds: 900_000 },
+			},
+		);
+
+		assert.deepStrictEqual(parsed({ action: "open", command: "pi", label: "A1", watch: true }), {
+			kind: "Open",
+			program: { kind: "Command", command: "pi" },
+			cwd: "/repo",
+			label: "A1",
+			placement: "tab",
+			focus: false,
+			watch: { lines: 18, timeoutMilliseconds: 3_000_000 },
+		});
+
+		assert.strictEqual(
+			reason({ action: "open", startTimeout: 30 }),
+			"rex open: startTimeout applies only with prompt.",
+		);
+
+		assert.strictEqual(
+			reason({ action: "open", lines: 30 }),
+			"rex open: lines and timeout apply only with watch: true.",
+		);
+
+		assert.include(reason({ action: "open", tab: true }), "tab is the name of the new tab");
 	});
 
 	it("parses rename, focus, status and list", () => {

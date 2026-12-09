@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+	AgentNotReady,
 	AmbiguousPane,
 	InvalidRequest,
 	LabelTaken,
@@ -8,8 +9,10 @@ import {
 	NotInRex,
 	OpenUncertain,
 	OwnPane,
+	PromptNotStarted,
 	PromptStalled,
 	RexFailed,
+	TabInUse,
 	TabNotNamed,
 	UnexpectedOutput,
 	WaitTimedOut,
@@ -66,6 +69,41 @@ describe("error messages", () => {
 		assert.strictEqual(
 			new AmbiguousPane({ action: "close", target: "a", panes }).message,
 			"rex close: \"a\" names 2 panes (logs block:aaaa, (no label) block:bbbb). Pass a full block id.",
+		);
+	});
+
+	it("explain an agent that took no prompt and a tab that cannot close", () => {
+		assert.strictEqual(
+			new AgentNotReady({ label: "A1", block: "block:a", seconds: 120, last: "no status reported" }).message,
+			[
+				"rex open: opened \"A1\" (block:a), but its agent did not report idle within 120 s",
+				" (last: no status reported), so the prompt was not sent. The pane may not run an agent that reports",
+				" status, or it is still starting: read it, then send the prompt with send, or open again with a longer",
+				" startTimeout.",
+			].join(""),
+		);
+
+		assert.include(
+			new PromptNotStarted({ label: "A1", block: "block:a", seconds: 10, last: "pi idle" }).message,
+			"typed the prompt into \"A1\" (block:a), but its agent reported no turn within 10 s (last: pi idle)",
+		);
+
+		assert.strictEqual(
+			new TabInUse({ label: "A1", block: "block:a", reason: "others", others: ["A2", "A3"] }).message,
+			[
+				"rex close: the tab of \"A1\" (block:a) also holds 2 other panes (A2, A3).",
+				" Close them first, or pass force: true to close the whole tab.",
+			].join(""),
+		);
+
+		assert.include(
+			new TabInUse({ label: "A2", block: "block:b", reason: "others", others: ["A1"] }).message,
+			"also holds 1 other pane (A1)",
+		);
+
+		assert.include(
+			new TabInUse({ label: "A1", block: "block:a", reason: "own", others: [] }).message,
+			"holds this Pi's own pane",
 		);
 	});
 

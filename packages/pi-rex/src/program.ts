@@ -1,3 +1,4 @@
+import type { Reply } from "~/services/terminals";
 import type { PiApi } from "~/utilities/define-program";
 
 import * as Clock from "effect/Clock";
@@ -10,6 +11,10 @@ import { Watcher } from "~/services/watcher";
 import { defineProgram, PiCommandContext, PiToolContext } from "~/utilities/define-program";
 import { describeWatches } from "~/utilities/descriptions";
 import { parseRequest } from "~/utilities/request";
+
+function textOf(reply: Reply): string {
+	return reply.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
+}
 
 const NO_WATCHES = "No background watches";
 
@@ -48,7 +53,20 @@ export default defineProgram<typeof specification, Terminals | Watcher, never>(s
 				if (request.kind === "Watch")
 					return yield* Effect.flatMap(Watcher, (watcher) => watcher.start(request, context));
 
-				return yield* Terminals.use((terminals) => terminals.run(request));
+				const reply = yield* Terminals.use((terminals) => terminals.run(request));
+				const watch = request.kind === "Open" ? request.watch : undefined;
+
+				if (request.kind !== "Open" || watch === undefined)
+					return reply;
+
+				// The terminal is open and its agent has the prompt: watch it as the watch action does.
+				const watching = yield* Effect.flatMap(Watcher, (watcher) =>
+					watcher.start({ kind: "Watch", targets: [request.label], ...watch }, context));
+
+				return {
+					content: [{ type: "text" as const, text: `${textOf(reply)} ${textOf(watching)}` }],
+					details: { ...reply.details, watching: true },
+				};
 			}),
 	},
 });

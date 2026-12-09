@@ -2,7 +2,14 @@ import type { OpenRequest } from "~/utilities/types";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { captureArguments, openArguments, sendArguments, windowRenameArguments } from "~/utilities/command-arguments";
+import {
+	captureArguments,
+	moveArguments,
+	openArguments,
+	sendArguments,
+	windowCloseArguments,
+	windowRenameArguments,
+} from "~/utilities/command-arguments";
 
 const here = { session: "session:s", block: "block:pi" };
 
@@ -99,6 +106,25 @@ describe("openArguments", () => {
 			"session:s",
 			"window:w",
 			"Wave 1",
+		]);
+	});
+
+	it("moves a block next to an anchor by id, and closes a tab by its window", () => {
+		assert.deepStrictEqual(moveArguments("session:s", "block:a", "below", "block:b"), [
+			"move",
+			"-s",
+			"session:s",
+			"block:a",
+			"below",
+			"block:b",
+		]);
+
+		assert.deepStrictEqual(windowCloseArguments("session:s", "window:w"), [
+			"window",
+			"close",
+			"-s",
+			"session:s",
+			"window:w",
 		]);
 	});
 

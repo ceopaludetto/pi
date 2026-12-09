@@ -23,19 +23,24 @@ import * as Result from "effect/Result";
 
 import { RexCommandLine } from "./command-line";
 import {
+	AgentNotReady,
 	AmbiguousPane,
+	InvalidRequest,
 	LabelTaken,
 	NoSuchPane,
 	NotInRex,
 	OpenUncertain,
 	OwnPane,
+	PromptNotStarted,
 	PromptStalled,
 	RexFailed,
+	TabInUse,
 	TabNotNamed,
 	UnexpectedOutput,
 	WaitTimedOut,
 } from "~/configuration/errors";
 import {
+	DEFAULT_START_TIMEOUT_MILLISECONDS as DEFAULT_START_TIMEOUT,
 	DEFAULT_TIMING,
 	FULL_IDENTIFIER_MINIMUM_LENGTH,
 	LIST_CONCURRENCY,
@@ -49,13 +54,24 @@ import {
 	closeArguments,
 	focusArguments,
 	listArguments,
+	moveArguments,
 	openArguments,
 	renameArguments,
 	sendArguments,
 	viewArguments,
+	windowCloseArguments,
 	windowRenameArguments,
 } from "~/utilities/command-arguments";
-import { openedBlock, openedWindow, panesOf, portsOf, processOf, statusOf, windowOf } from "~/utilities/decoders";
+import {
+	openedBlock,
+	openedWindow,
+	panesOf,
+	portsOf,
+	processOf,
+	statusOf,
+	windowBlocksOf,
+	windowOf,
+} from "~/utilities/decoders";
 import { describeCondition, describeListeners, describeStatus, matchingListeners } from "~/utilities/descriptions";
 import { environmentFrom } from "~/utilities/environment";
 import { lastLines, omittedNote } from "~/utilities/output";
@@ -71,11 +87,15 @@ export type TerminalError
 		| LabelTaken
 		| OpenUncertain
 		| TabNotNamed
+		| AgentNotReady
+		| PromptNotStarted
+		| TabInUse
+		| InvalidRequest
 		| UnexpectedOutput
 		| WaitTimedOut
 		| PromptStalled;
 
-type Targeted = "open" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
 
 /** Timing for waits; tests shorten it. */
 export type Timing = {
@@ -399,7 +419,7 @@ function makeTerminals(
 			});
 
 		/** Like `resolve`, refusing Pi's own pane. */
-		const resolveOther = (action: "send" | "rename" | "close", target: string) =>
+		const resolveOther = (action: "send" | "rename" | "close" | "move", target: string) =>
 			Effect.gen(function* () {
 				const found = yield* resolve(action, target);
 
@@ -411,6 +431,99 @@ function makeTerminals(
 
 		const forget = (block: string) =>
 			Ref.update(registry, (current) => new Map([...current].filter(([identifier]) => identifier !== block)));
+
+		/**
+		 * Waits for the agent in a new pane to report idle, types `prompt` and presses enter, then waits for the agent
+		 * to report anything newer than its idle status (the turn started, however short it was) within the stall time
+		 * of `send` with `wait`. The pane stays open
+		 * when this fails, and the errors say so.
+		 */
+		const startAgent = (entry: Opened, prompt: string, startTimeoutMilliseconds: number) =>
+			Effect.gen(function* () {
+				const ready = yield* waitFor(entry, { kind: "State", states: ["idle"] }, startTimeoutMilliseconds).pipe(
+					Effect.catchTag("WaitTimedOut", (error) =>
+						Effect.fail(new AgentNotReady({
+							label: entry.label,
+							block: entry.block,
+							seconds: startTimeoutMilliseconds / 1000,
+							last: error.last,
+						}))),
+				);
+
+				const idleReportAt = ready.kind === "Reached" ? ready.status.updatedAt : 0;
+
+				yield* commandLine.run(sendArguments(entry.block, { kind: "Text", text: prompt }));
+				yield* commandLine.run(sendArguments(entry.block, { kind: "Keys", keys: ["enter"] }));
+
+				let last: AgentStatus | undefined;
+
+				const started = yield* poll(
+					Effect.map(statusOfBlock(entry.block), (status) => {
+						last = status;
+
+						return status !== undefined && status.updatedAt > idleReportAt ? status : undefined;
+					}),
+					timing.stallMilliseconds,
+				);
+
+				if (started === undefined) {
+					return yield* new PromptNotStarted({
+						label: entry.label,
+						block: entry.block,
+						seconds: timing.stallMilliseconds / 1000,
+						last: describeStatus(last),
+					});
+				}
+			});
+
+		/**
+		 * Closes the tab that holds `target`. A tab with other panes closes only with `force`, since closing it ends
+		 * their programs; a tab that holds Pi's own pane never closes, since that ends this session.
+		 */
+		const closeTab = (targetName: string, force: boolean) =>
+			Effect.gen(function* () {
+				const here = environment.here;
+
+				if (here === undefined)
+					return yield* new NotInRex({ action: "close" });
+
+				const target = yield* resolve("close", targetName);
+				const viewArgumentsOfSession = viewArguments(here);
+				const holding = windowBlocksOf(yield* commandLine.run(viewArgumentsOfSession), target.block);
+
+				if (holding === undefined) {
+					return yield* new UnexpectedOutput({
+						commandArguments: viewArgumentsOfSession,
+						reason: `${target.block} is in no window of the session`,
+					});
+				}
+
+				const others = holding.blocks.filter((block) => block !== target.block);
+
+				if (holding.blocks.includes(here.block))
+					return yield* new TabInUse({ label: target.label, block: target.block, reason: "own", others: [] });
+
+				if (others.length > 0 && !force) {
+					const panes: readonly Pane[] = yield* decoded(listArguments(here), panesOf);
+					const names = others.map((block) => panes.find((pane) => pane.block === block)?.label || block);
+
+					return yield* new TabInUse({ label: target.label, block: target.block, reason: "others", others: names });
+				}
+
+				const closed = yield* commandLine.run(windowCloseArguments(here.session, holding.window)).pipe(
+					Effect.as(true),
+					Effect.catchIf(isNotFound, () => Effect.succeed(false)),
+				);
+
+				yield* Effect.forEach(holding.blocks, forget, { discard: true });
+
+				const more = others.length === 0 ? "" : ` with ${others.length} other pane${others.length === 1 ? "" : "s"}`;
+
+				return reply(
+					closed ? `Closed the tab of "${target.label}"${more}.` : `The tab of "${target.label}" was already closed.`,
+					{ ...target, tab: true },
+				);
+			});
 
 		const run = Effect.fn("rex.request")(function* (request: TerminalRequest) {
 			yield* Effect.annotateCurrentSpan({ "rex.action": request.kind });
@@ -462,16 +575,26 @@ function makeTerminals(
 						);
 					}
 
+					if (request.prompt !== undefined)
+						yield* startAgent(entry, request.prompt, request.startTimeoutMilliseconds ?? DEFAULT_START_TIMEOUT);
+
 					const view = request.focus ? "focused" : "in the background";
 					const next = anchor === undefined ? "" : ` beside "${anchor.label}"`;
 					const named = request.tab === undefined ? "" : ` Its tab is named "${request.tab}".`;
+					const prompted = request.prompt === undefined ? "" : " Its agent took the prompt and started a turn.";
 
 					return reply(
 						[
 							`Opened ${describePlacement(request)} "${request.label}" (${block})${next} in ${request.cwd}, ${view}.`,
-							`${named} Pass block "${request.label}" to read, send or close.`,
+							`${named}${prompted} Pass block "${request.label}" to read, send or close.`,
 						].join(""),
-						defined({ ...entry, placement: request.placement, tab: request.tab, anchor: anchor?.block }),
+						defined({
+							...entry,
+							placement: request.placement,
+							tab: request.tab,
+							anchor: anchor?.block,
+							prompted: request.prompt === undefined ? undefined : true,
+						}),
 					);
 				}
 
@@ -617,7 +740,33 @@ function makeTerminals(
 					return reply(`Focused "${target.label}".`, { ...target });
 				}
 
+				case "Move": {
+					const here = environment.here;
+
+					if (here === undefined)
+						return yield* new NotInRex({ action: "move" });
+
+					const target = yield* resolveOther("move", request.target);
+					const anchor = yield* resolve("move", request.anchor);
+
+					if (target.block === anchor.block)
+						return yield* new InvalidRequest({ action: "move", reason: "block and anchor name the same pane." });
+
+					yield* commandLine.run(moveArguments(here.session, target.block, request.placement, anchor.block));
+
+					const side = request.placement === "right" ? "to the right of" : "below";
+
+					return reply(`Moved "${target.label}" ${side} "${anchor.label}".`, {
+						...target,
+						anchor: anchor.block,
+						placement: request.placement,
+					});
+				}
+
 				case "Close": {
+					if (request.tab === true)
+						return yield* closeTab(request.target, request.force === true);
+
 					const target = yield* resolveOther("close", request.target);
 
 					const closed = yield* commandLine.run(closeArguments(target.block)).pipe(

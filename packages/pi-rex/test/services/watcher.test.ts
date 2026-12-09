@@ -27,7 +27,7 @@ const settle = Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow,
 function watchOf(target: string, lines = 18): WatchRequest {
 	return {
 		kind: "Watch",
-		target,
+		targets: [target],
 		lines,
 		timeoutMilliseconds: 3_000_000,
 	};
@@ -94,6 +94,43 @@ function setup(terminals: Terminals["Service"]) {
 		return { watcher, messages };
 	});
 }
+
+describe("Watcher with several panes", () => {
+	it.effect("gives each pane its own watch, footer entry and report", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(settledTerminals);
+			const { context, statuses } = fakeContext();
+			const result = yield* watcher.start({ ...watchOf("a"), targets: ["a", "b"] }, context);
+
+			assert.strictEqual(textOf(result), "Watching a, b.");
+			assert.deepStrictEqual(result.details, { blocks: "a, b", started: 2 });
+			assert.strictEqual(statuses.at(-1), "Watching a 0s · b 0s");
+
+			yield* settle;
+
+			assert.strictEqual(messages().length, 2);
+
+			assert.deepStrictEqual(
+				messages().map(([message]) => message.details.block).sort(),
+				["a", "b"],
+			);
+
+			assert.deepStrictEqual(yield* watcher.list, []);
+		}));
+
+	it.effect("watches the panes that are not watched yet and names the others", () =>
+		Effect.gen(function* () {
+			const { watcher } = yield* setup(hangingTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.start(watchOf("a"), context);
+
+			const result = yield* watcher.start({ ...watchOf("a"), targets: ["a", "b", "b"] }, context);
+
+			assert.strictEqual(textOf(result), "Watching b. Already watching a.");
+			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.block), ["a", "b"]);
+		}));
+});
 
 describe("Watcher", () => {
 	it.effect("returns at once and later reports the settled pane as a follow-up message that starts a turn", () =>

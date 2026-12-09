@@ -102,6 +102,16 @@ export function windowRenameArguments(session: string, window: string, label: st
 	return ["window", "rename", "-s", session, window, label];
 }
 
+/** `rex window close` arguments: closes the tab `window` of `session` with the panes in it. */
+export function windowCloseArguments(session: string, window: string): readonly string[] {
+	return ["window", "close", "-s", session, window];
+}
+
+/** `rex move` arguments: `block` goes to the `placement` side of `anchor`. Both are block ids, never labels. */
+export function moveArguments(session: string, block: string, placement: "right" | "below", anchor: string) {
+	return ["move", "-s", session, block, placement, anchor] as const;
+}
+
 export function closeArguments(block: string): readonly string[] {
 	return ["block", "close", block];
 }

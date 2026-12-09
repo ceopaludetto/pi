@@ -26,6 +26,7 @@ export const REX_ACTIONS = [
 	"focus",
 	"close",
 	"watch",
+	"move",
 ] as const;
 
 export const REX_PLACEMENTS = ["tab", "right", "below", "float"] as const;
@@ -58,6 +59,12 @@ export const LIST_CONCURRENCY = 8;
  * configuration as its parent. Rex starts each terminal from the login environment, which drops it otherwise.
  */
 export const INHERITED_ENVIRONMENT_NAMES = ["PI_CODING_AGENT_DIR"] as const;
+
+/** How long `open` with `prompt` waits for the new agent to report idle, so it can take the prompt. */
+export const DEFAULT_START_TIMEOUT_MILLISECONDS = 120_000;
+
+/** The longest `startTimeout` of `open`: 10 min, a pi that installs packages on its first start. */
+export const MAXIMUM_START_TIMEOUT_SECONDS = 600;
 
 /** The terminal flavor `rex run` starts; a float names it in its layout. */
 export const SHELL_FLAVOR = "com.superlogical.terminal.shell";

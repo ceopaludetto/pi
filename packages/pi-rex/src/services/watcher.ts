@@ -47,7 +47,8 @@ function reasonOf(cause: Cause.Cause<unknown>): string {
  */
 export class Watcher extends Context.Service<Watcher, {
 	/**
-	 * Starts watching the pane of `request` and returns at once. When the pane's agent is done, blocked, errored or
+	 * Starts watching each pane of `request`, one watch each, and returns at once. When a pane's agent is done,
+	 * blocked, errored or
 	 * stalled, or the time is up, its last screen lines arrive as a `rex-watch` follow-up message.
 	 */
 	readonly start: (request: WatchRequest, context: ExtensionContext) => Effect.Effect<Reply>;
@@ -126,18 +127,16 @@ export class Watcher extends Context.Service<Watcher, {
 					);
 				});
 
-			const start = Effect.fn("rex.watch")(function* (request: WatchRequest, context: ExtensionContext) {
-				const block = request.target;
+			/** Starts the watch of one pane; false when the pane was already watched. */
+			const startOne = Effect.fn("rex.watch")(function* (block: string, request: WatchRequest) {
 				const startedAt = yield* Clock.currentTimeMillis;
 				const entry: Watch = { block, startedAt, fiber: undefined };
-
-				yield* Ref.set(contextReference, context);
 
 				const added = yield* Ref.modify(watches, (current): readonly [boolean, Watches] =>
 					current.has(block) ? [false, current] : [true, new Map([...current, [block, entry]])]);
 
 				if (!added)
-					return reply(`Already watching ${block}.`, { block, started: false });
+					return false;
 
 				const fiber = yield* watchPane(block, request).pipe(
 					Effect.provideService(Terminals, terminals),
@@ -162,7 +161,34 @@ export class Watcher extends Context.Service<Watcher, {
 
 				yield* render;
 
-				return reply(`Watching ${block}.`, { block, started: true });
+				return true;
+			});
+
+			const start = Effect.fn("rex.watch-panes")(function* (request: WatchRequest, context: ExtensionContext) {
+				yield* Ref.set(contextReference, context);
+
+				const started: string[] = [];
+				const already: string[] = [];
+
+				for (const block of new Set(request.targets)) {
+					const added = yield* startOne(block, request);
+
+					(added ? started : already).push(block);
+				}
+
+				yield* render;
+
+				const said = [
+					started.length === 0 ? "" : `Watching ${started.join(", ")}.`,
+					already.length === 0 ? "" : `Already watching ${already.join(", ")}.`,
+				].filter((sentence) => sentence !== "");
+
+				return reply(
+					said.join(" "),
+					request.targets.length === 1
+						? { block: request.targets[0], started: started.length === 1 }
+						: { blocks: [...started, ...already].join(", "), started: started.length },
+				);
 			});
 
 			const cancel = (target: string) =>
