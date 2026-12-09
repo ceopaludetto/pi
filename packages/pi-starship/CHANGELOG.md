@@ -1,5 +1,17 @@
 # @ceo.paludetto/pi-starship
 
+## 0.2.0
+
+### Minor Changes
+
+- [`a58caec`](https://github.com/ceopaludetto/pi/commit/a58caec8c197db42545c1b14c046bec6c86c6396) - Require Pi 1.0.1 or newer and update development dependencies to Pi 1.0.1.
+
+- [`0c2622d`](https://github.com/ceopaludetto/pi/commit/0c2622d1383adf8adab82a9c958b821958f1f526) - Read the footer layout from `~/.pi/agent/settings/@ceo.paludetto/pi-starship/settings.json` and add `status:<key>` modules that show the status other extensions publish with `ctx.ui.setStatus()`. The tokens module also shows the context usage as `<percent>%/<context window>` and the cache hit rate of the latest response as `⚡︎<percent>%`, with the lightning sign in its monochrome text presentation. `formatTokenCount` formats millions as `1.0M`. Remove the MCP module and the plan mode module, and drop the optional `pi-mcp-adapter` peer dependency.
+
+### Patch Changes
+
+- [#18](https://github.com/ceopaludetto/pi/pull/18) [`737b197`](https://github.com/ceopaludetto/pi/commit/737b197b46f31aa9662b5e1263e48b632abe4498) - Use Effect instead of `better-result` and `zod` for settings validation and error handling. The extensions bundle `effect` and `@ceo.paludetto/pi-settings` with tree-shaking, so they no longer have runtime dependencies and load faster. The settings files keep the same format.
+
 ## 0.1.0
 
 ### Patch Changes
