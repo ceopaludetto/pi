@@ -81,22 +81,29 @@ version = "0.2.8"
 backend = "vfox:vite-plus"
 
 [tools.vite-plus."platforms.linux-arm64"]
+checksum = "sha256:8d7ea14ef5fb9543efe89fa0dee434569631ce6f84469400045e048023a81177"
 url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-linux-arm64-gnu/-/vite-plus-cli-linux-arm64-gnu-0.2.8.tgz"
 
 [tools.vite-plus."platforms.linux-arm64-musl"]
+checksum = "sha256:8d7ea14ef5fb9543efe89fa0dee434569631ce6f84469400045e048023a81177"
 url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-linux-arm64-gnu/-/vite-plus-cli-linux-arm64-gnu-0.2.8.tgz"
 
 [tools.vite-plus."platforms.linux-x64"]
+checksum = "sha256:ff32ba56400088cb02b2026e871bc0e287ad9a0e8448416b0ca528aae17bd91d"
 url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-linux-x64-gnu/-/vite-plus-cli-linux-x64-gnu-0.2.8.tgz"
 
 [tools.vite-plus."platforms.linux-x64-musl"]
+checksum = "sha256:ff32ba56400088cb02b2026e871bc0e287ad9a0e8448416b0ca528aae17bd91d"
 url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-linux-x64-gnu/-/vite-plus-cli-linux-x64-gnu-0.2.8.tgz"
 
 [tools.vite-plus."platforms.macos-arm64"]
+checksum = "sha256:ba1297111bcc30bdede77a93ac707d4b8407f37f013900ffe35f0939b83439c2"
 url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-darwin-arm64/-/vite-plus-cli-darwin-arm64-0.2.8.tgz"
 
 [tools.vite-plus."platforms.macos-x64"]
+checksum = "sha256:c06fe97002b50bd2dac8216463b249f8c7d8327b7e26d79714f2e6b2fff56ae1"
 url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-darwin-x64/-/vite-plus-cli-darwin-x64-0.2.8.tgz"
 
 [tools.vite-plus."platforms.windows-x64"]
+checksum = "sha256:01ea39bc16fcf06997281c20eaa17fbba16865d5e869b170c41a1ba889d5c1b4"
 url = "https://registry.npmjs.org/@voidzero-dev/vite-plus-cli-win32-x64-msvc/-/vite-plus-cli-win32-x64-msvc-0.2.8.tgz"
