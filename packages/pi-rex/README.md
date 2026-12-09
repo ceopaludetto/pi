@@ -73,6 +73,13 @@ While panes are watched, the footer status `rex` shows `Watching <block> <elapse
 `/background` lists the watched panes. `/background cancel <block|all>` stops watching one pane or all of them; a
 cancelled watch sends no report.
 
+## The `rex` skill
+
+The package ships the `rex` skill, which pi loads with the extension. It tells the agent how to supervise subagents
+in Rex panes: prepare their context, give each one a git worktree, launch them in tabs, watch them with the `watch`
+action, then review, merge and close. It leaves personal conventions, such as how to name tabs or which model to pick
+for each kind of task, to the user's own skills or AGENTS.md.
+
 ## Credits
 
 The `rex` tool comes from [`@gwynnnplaine/pi-rex`](https://github.com/gwynnnplaine/pi-rex), copyright (c) 2026 Vladyslav
