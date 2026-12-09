@@ -1,5 +1,15 @@
 # @ceo.paludetto/pi-prompt
 
+## 0.2.0
+
+### Minor Changes
+
+- [`a58caec`](https://github.com/ceopaludetto/pi/commit/a58caec8c197db42545c1b14c046bec6c86c6396) - Require Pi 1.0.1 or newer and update development dependencies to Pi 1.0.1.
+
+### Patch Changes
+
+- [#18](https://github.com/ceopaludetto/pi/pull/18) [`737b197`](https://github.com/ceopaludetto/pi/commit/737b197b46f31aa9662b5e1263e48b632abe4498) - Use Effect instead of `better-result` and `zod` for settings validation and error handling. The extensions bundle `effect` and `@ceo.paludetto/pi-settings` with tree-shaking, so they no longer have runtime dependencies and load faster. The settings files keep the same format.
+
 ## 0.1.0
 
 ### Minor Changes

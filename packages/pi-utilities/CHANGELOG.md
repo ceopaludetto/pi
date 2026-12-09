@@ -1,5 +1,11 @@
 # @ceo.paludetto/pi-utilities
 
+## 0.2.0
+
+### Minor Changes
+
+- [`0c2622d`](https://github.com/ceopaludetto/pi/commit/0c2622d1383adf8adab82a9c958b821958f1f526) - Read the footer layout from `~/.pi/agent/settings/@ceo.paludetto/pi-starship/settings.json` and add `status:<key>` modules that show the status other extensions publish with `ctx.ui.setStatus()`. The tokens module also shows the context usage as `<percent>%/<context window>` and the cache hit rate of the latest response as `⚡︎<percent>%`, with the lightning sign in its monochrome text presentation. `formatTokenCount` formats millions as `1.0M`. Remove the MCP module and the plan mode module, and drop the optional `pi-mcp-adapter` peer dependency.
+
 ## 0.1.0
 
 ## 0.0.4

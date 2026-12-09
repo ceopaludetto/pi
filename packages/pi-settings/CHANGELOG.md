@@ -1,5 +1,11 @@
 # @ceo.paludetto/pi-settings
 
+## 0.2.0
+
+### Minor Changes
+
+- [#18](https://github.com/ceopaludetto/pi/pull/18) [`737b197`](https://github.com/ceopaludetto/pi/commit/737b197b46f31aa9662b5e1263e48b632abe4498) - Replace `better-result` and Standard Schema with Effect. `defineSettings` and `loadSettings` take an Effect `Schema`, `load`, `save`, `loadOr` and `path` are `Effect`s instead of promises of a `Result`, `resolveSettingsPath` and `normalizePluginName` return an `Effect`, and the errors are `Schema.TaggedError` classes. `SettingsValidationError` carries `issues` with a `message` and a `path` of strings, and the schema is decoded with `errors: "all"` so every failing field is reported. `effect` is now a dependency, `@standard-schema/spec` is gone.
+
 ## 0.1.0
 
 ### Minor Changes
