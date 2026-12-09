@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 
 import { COMMAND_TIMEOUT_MILLISECONDS } from "./settings";
 
-type Targeted = "open" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
+type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close";
 
 function describePanes(panes: readonly Pane[]): string {
 	return panes.length === 0 ? "none" : panes.map((pane) => `${pane.label || "(no label)"} ${pane.block}`).join(", ");
@@ -36,7 +36,9 @@ export class RexFailed extends Data.TaggedError("RexFailed")<{
 	}
 }
 
-export class NotInRex extends Data.TaggedError("NotInRex")<{ readonly action: "open" | "list" | "rename" }> {
+export class NotInRex extends Data.TaggedError("NotInRex")<{
+	readonly action: "open" | "list" | "rename" | "move" | "close";
+}> {
 	public override get message() {
 		return [
 			`rex ${this.action}: this Pi does not run in a Rex terminal (REX_BLOCK is unset),`,
@@ -117,7 +119,7 @@ export class AmbiguousPane extends Data.TaggedError("AmbiguousPane")<{
 
 /** Pi typing into, renaming or closing its own pane would cut off the session doing it. */
 export class OwnPane extends Data.TaggedError("OwnPane")<{
-	readonly action: "send" | "rename" | "close";
+	readonly action: "send" | "rename" | "close" | "move";
 	readonly block: string;
 }> {
 	public override get message() {
@@ -151,6 +153,61 @@ export class TabNotNamed extends Data.TaggedError("TabNotNamed")<{
 		return [
 			`rex open: opened "${this.label}" (${this.block}), but could not name its tab "${this.tab}": ${this.reason}`,
 			" Name it with rename and tab.",
+		].join("");
+	}
+}
+
+/** The terminal opened and is tracked, but its agent did not get idle in time to take the prompt. */
+export class AgentNotReady extends Data.TaggedError("AgentNotReady")<{
+	readonly label: string;
+	readonly block: string;
+	readonly seconds: number;
+	readonly last: string;
+}> {
+	public override get message() {
+		return [
+			`rex open: opened "${this.label}" (${this.block}), but its agent did not report idle within ${this.seconds} s`,
+			` (last: ${this.last}), so the prompt was not sent. The pane may not run an agent that reports status, or it`,
+			" is still starting: read it, then send the prompt with send, or open again with a longer startTimeout.",
+		].join("");
+	}
+}
+
+/** The prompt was typed, but the agent reported no turn after it. */
+export class PromptNotStarted extends Data.TaggedError("PromptNotStarted")<{
+	readonly label: string;
+	readonly block: string;
+	readonly seconds: number;
+	readonly last: string;
+}> {
+	public override get message() {
+		return [
+			`rex open: typed the prompt into "${this.label}" (${this.block}), but its agent reported no turn within `,
+			`${this.seconds} s (last: ${this.last}), so it may not have started. Read the pane before sending again.`,
+		].join("");
+	}
+}
+
+/** `close` with `tab` refused because other panes would close too, or Pi's own pane. */
+export class TabInUse extends Data.TaggedError("TabInUse")<{
+	readonly label: string;
+	readonly block: string;
+	readonly reason: "others" | "own";
+	readonly others: readonly string[];
+}> {
+	public override get message() {
+		if (this.reason === "own") {
+			return [
+				`rex close: the tab of "${this.label}" (${this.block}) holds this Pi's own pane, so closing it would `,
+				"end this session. Close the panes you opened one by one instead.",
+			].join("");
+		}
+
+		return [
+			`rex close: the tab of "${this.label}" (${this.block}) also holds ${this.others.length} other `,
+			`pane${this.others.length === 1 ? "" : "s"} (${this.others.join(", ")}). Close them first, or pass `,
+			"force: true to close the ",
+			"whole tab.",
 		].join("");
 	}
 }

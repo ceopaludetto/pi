@@ -8,14 +8,18 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import {
+	AgentNotReady,
 	AmbiguousPane,
+	InvalidRequest,
 	LabelTaken,
 	NoSuchPane,
 	NotInRex,
 	OpenUncertain,
 	OwnPane,
+	PromptNotStarted,
 	PromptStalled,
 	RexFailed,
+	TabInUse,
 	TabNotNamed,
 	UnexpectedOutput,
 	WaitTimedOut,
@@ -63,7 +67,11 @@ function fakeCommandLine(calls: Calls, missing: ReadonlySet<string> = new Set(),
 							? JSON.stringify({
 									windows: [
 										{ window_id: "window:pi", layers: [{ blocks: [{ block_id: "block:pi" }] }] },
-										{ window_id: "window:logs", layers: [{ blocks: [{ block_id: "block:aaaa7460d8" }] }] },
+										{
+											window_id: "window:logs",
+											layers: [{ blocks: [{ block_id: "block:aaaa7460d8" }, { block_id: "block:bbbb7460d8" }] }],
+										},
+										{ window_id: "window:w", layers: [{ blocks: [{ block_id: "block:new" }] }] },
 									],
 								})
 							: `{"layer_id":"layer:l","block_ids":["block:float"],"revision":1}`;
@@ -368,7 +376,7 @@ function scriptedCommandLine(calls: Calls, script: Script) {
 				const [command = "", sub = ""] = commandArguments;
 
 				if (command === "run")
-					return `{"block_ids":["block:${opened++ === 0 ? "new" : `new${opened}`}"]}`;
+					return `{"window_id":"window:w","block_ids":["block:${opened++ === 0 ? "new" : `new${opened}`}"]}`;
 
 				if (command === "capture")
 					return next(script.screen, "line\n");
@@ -625,6 +633,222 @@ describe("wait for a port", () => {
 			});
 
 			assert.include(textOf(result), "closed");
+		}));
+});
+
+describe("move", () => {
+	it.effect("moves a pane to the right of another, or below it, by block ids", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const right = yield* run({ kind: "Move", target: "logs2", anchor: "logs", placement: "right" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1), [
+				"move",
+				"-s",
+				"session:s",
+				"block:bbbb7460d8",
+				"right",
+				"block:aaaa7460d8",
+			]);
+
+			assert.strictEqual(textOf(right), `Moved "logs2" to the right of "logs".`);
+
+			assert.deepStrictEqual(right.details, {
+				block: "block:bbbb7460d8",
+				label: "logs2",
+				anchor: "block:aaaa7460d8",
+				placement: "right",
+			});
+
+			const below = yield* run({ kind: "Move", target: "logs2", anchor: "logs", placement: "below" });
+
+			assert.strictEqual(textOf(below), `Moved "logs2" below "logs".`);
+		}));
+
+	it.effect("moves a pane next to Pi's own pane, but never moves Pi's own pane", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+
+			yield* run({ kind: "Move", target: "logs", anchor: "shell", placement: "below" });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1)?.slice(3), ["block:aaaa7460d8", "below", "block:pi"]);
+
+			const ownMove: TerminalRequest = { kind: "Move", target: "shell", anchor: "logs", placement: "right" };
+			const own = failure(yield* Effect.exit(run(ownMove)));
+
+			assert.instanceOf(own, OwnPane);
+		}));
+
+	it.effect("refuses to move a pane next to itself, and outside a Rex terminal", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const sameMove: TerminalRequest = { kind: "Move", target: "logs", anchor: "logs", placement: "right" };
+			const same = failure(yield* Effect.exit(run(sameMove)));
+
+			assert.instanceOf(same, InvalidRequest);
+			assert.isFalse((yield* Ref.get(calls)).some((entry) => entry[0] === "move"));
+
+			const outside = yield* setup({ environment: environmentFrom({ SHELL: "/bin/zsh" }) });
+
+			const request: TerminalRequest = { kind: "Move", target: "block:a", anchor: "block:b", placement: "right" };
+
+			assert.instanceOf(failure(yield* Effect.exit(outside.run(request))), NotInRex);
+		}));
+});
+
+describe("close with tab", () => {
+	it.effect("closes the tab of a pane that is alone in it, and forgets the pane", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+
+			yield* run(open);
+
+			const closed = yield* run({ kind: "Close", target: "dev", tab: true });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1), ["window", "close", "-s", "session:s", "window:w"]);
+			assert.strictEqual(textOf(closed), `Closed the tab of "dev".`);
+			assert.deepStrictEqual(closed.details, { block: "block:new", label: "dev", tab: true });
+			assert.instanceOf(failure(yield* Effect.exit(run({ kind: "Close", target: "dev" }))), NoSuchPane);
+		}));
+
+	it.effect("refuses a tab that holds other panes, naming them, unless forced", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+			const refused = failure(yield* Effect.exit(run({ kind: "Close", target: "logs", tab: true })));
+
+			assert.instanceOf(refused, TabInUse);
+			assert.include(refused.message, "also holds 1 other pane (logs2)");
+			assert.isFalse((yield* Ref.get(calls)).some((entry) => entry[0] === "window"));
+
+			const forced = yield* run({ kind: "Close", target: "logs", tab: true, force: true });
+
+			assert.deepStrictEqual((yield* Ref.get(calls)).at(-1), ["window", "close", "-s", "session:s", "window:logs"]);
+			assert.strictEqual(textOf(forced), `Closed the tab of "logs" with 1 other pane.`);
+		}));
+
+	it.effect("never closes the tab of Pi's own pane, forced or not", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setup();
+
+			for (const force of [undefined, true] as const) {
+				const request: TerminalRequest = force === undefined
+					? { kind: "Close", target: "shell", tab: true }
+					: { kind: "Close", target: "shell", tab: true, force };
+
+				const error = failure(yield* Effect.exit(run(request)));
+
+				assert.instanceOf(error, TabInUse);
+				assert.include(error.message, "holds this Pi's own pane");
+			}
+
+			assert.isFalse((yield* Ref.get(calls)).some((entry) => entry[0] === "window"));
+		}));
+
+	it.effect("reports a tab closed elsewhere as already closed", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup({ tabRenameFails: true });
+			const closed = yield* run({ kind: "Close", target: "logs", tab: true, force: true });
+
+			assert.strictEqual(textOf(closed), `The tab of "logs" was already closed.`);
+		}));
+
+	it.effect("cannot close a tab outside a Rex terminal", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setup({ environment: environmentFrom({ SHELL: "/bin/zsh" }) });
+
+			assert.instanceOf(
+				failure(yield* Effect.exit(run({ kind: "Close", target: "block:a", tab: true }))),
+				NotInRex,
+			);
+		}));
+});
+
+describe("open with prompt", () => {
+	const agent: TerminalRequest = {
+		kind: "Open",
+		program: { kind: "Command", command: "pi" },
+		cwd: "/r",
+		label: "A1",
+		placement: "right",
+		focus: false,
+		prompt: "Go",
+		startTimeoutMilliseconds: 200,
+	};
+
+	const setupAgent = (script: Script) =>
+		Effect.gen(function* () {
+			const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
+			const terminals = yield* Terminals.make(scriptedCommandLine(calls, script), environment, timing);
+
+			return { calls, run: terminals.run };
+		});
+
+	const sentCalls = (calls: readonly (readonly string[])[]) =>
+		calls.filter((entry) => entry[0] === "send" || entry[0] === "send-key");
+
+	it.live("waits for the idle agent, types the prompt with enter and waits for the turn to start", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setupAgent({
+				status: [statusJson("idle", 1000), statusJson("working", 2000)],
+			});
+
+			const opened = yield* run(agent);
+
+			assert.deepStrictEqual(sentCalls(yield* Ref.get(calls)), [
+				["send", "-b", "block:new", "--", "Go"],
+				["send-key", "-b", "block:new", "--", "enter"],
+			]);
+
+			assert.include(textOf(opened), "Its agent took the prompt and started a turn.");
+
+			assert.deepStrictEqual(opened.details, {
+				block: "block:new",
+				label: "A1",
+				placement: "right",
+				prompted: true,
+			});
+		}));
+
+	it.live("counts a turn too short to see as started, because the agent reported again", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupAgent({ status: [statusJson("idle", 1000), statusJson("done", 1500)] });
+
+			assert.include(textOf(yield* run(agent)), "started a turn");
+		}));
+
+	it.live("fails when the agent never gets idle, sends nothing and leaves the pane open and tracked", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setupAgent({});
+			const error = failure(yield* Effect.exit(run(agent)));
+
+			assert.instanceOf(error, AgentNotReady);
+			assert.include(error.message, "did not report idle within 0.2 s (last: no status reported)");
+			assert.deepStrictEqual(sentCalls(yield* Ref.get(calls)), []);
+
+			const closed = yield* run({ kind: "Close", target: "A1" });
+
+			assert.deepStrictEqual(closed.content, [{ type: "text", text: `Closed "A1".` }]);
+		}));
+
+	it.live("fails when the agent reports no turn after the prompt", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupAgent({ status: [statusJson("idle", 1000)] });
+			const error = failure(yield* Effect.exit(run(agent)));
+
+			assert.instanceOf(error, PromptNotStarted);
+			assert.include(error.message, "reported no turn within 0.04 s (last: pi idle)");
+		}));
+
+	it.live("sends the prompt after the tab is named and the split is made", () =>
+		Effect.gen(function* () {
+			const { calls, run } = yield* setupAgent({ status: [statusJson("idle", 1000), statusJson("working", 2000)] });
+
+			yield* run({ ...agent, placement: "tab", tab: "Wave 1" });
+
+			const order = (yield* Ref.get(calls)).map((entry) => entry[0]);
+
+			assert.isBelow(order.indexOf("run"), order.indexOf("window"));
+			assert.isBelow(order.indexOf("window"), order.indexOf("send"));
 		}));
 });
 

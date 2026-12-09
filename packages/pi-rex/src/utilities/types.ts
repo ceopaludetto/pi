@@ -42,6 +42,18 @@ export type OpenRequest = {
 	readonly tab?: string;
 	/** The pane to split, with placement `right` or `below`; absent splits Pi's own pane. */
 	readonly anchor?: string;
+	/** For an agent: the text to type once it is idle. */
+	readonly prompt?: string;
+	/** With `prompt`: how long to wait for the agent to be idle. */
+	readonly startTimeoutMilliseconds?: number;
+	/** Watch the new pane right after it opens, as the `watch` action does. */
+	readonly watch?: WatchOptions;
+};
+
+/** What a watch reports and for how long it runs. */
+export type WatchOptions = {
+	readonly lines: number;
+	readonly timeoutMilliseconds: number;
 };
 
 /** A request that runs against Rex and answers at once or after a bounded wait. */
@@ -71,12 +83,25 @@ export type TerminalRequest
 			readonly tab?: string;
 		}
 		| { readonly kind: "Focus"; readonly target: string }
-		| { readonly kind: "Close"; readonly target: string };
+		| {
+			readonly kind: "Close";
+			readonly target: string;
+			/** Close the tab that holds the pane instead of the pane. */
+			readonly tab?: true;
+			/** With `tab`: also when the tab holds other panes. */
+			readonly force?: true;
+		}
+		| {
+			readonly kind: "Move";
+			readonly target: string;
+			readonly anchor: string;
+			readonly placement: "right" | "below";
+		};
 
-/** `watch`: report the agent in `target` later, when it settles or `timeoutMilliseconds` run out. */
+/** `watch`: report the agent in each of `targets` later, when it settles or `timeoutMilliseconds` run out. */
 export type WatchRequest = {
 	readonly kind: "Watch";
-	readonly target: string;
+	readonly targets: NonEmpty<string>;
 	readonly lines: number;
 	readonly timeoutMilliseconds: number;
 };

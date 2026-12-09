@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import {
 	AGENT_STATES,
 	MAXIMUM_SCREEN_LINES,
+	MAXIMUM_START_TIMEOUT_SECONDS,
 	MAXIMUM_WAIT_SECONDS,
 	REX_ACTIONS,
 	REX_PLACEMENTS,
@@ -26,12 +27,14 @@ export const rexParameters = Type.Object({
 		description:
 			[
 				"open: start a terminal (a shell, a command, or an agent such as `pi --model …`) in a new Rex tab, a ",
-				"pane beside this one, or a floating pane. read: print its screen. send: type text and/or press ",
+				"pane beside this one, or a floating pane; with prompt, wait for the agent to be idle and send it the ",
+				"prompt, and with watch, watch it right after. read: print its screen. send: type text and/or press ",
 				"keys; with wait, also wait for an agent to finish the turn. wait: block until the program exits, ",
 				"listens on a TCP port (the way to wait for a server), output matches pattern, or an agent reaches ",
 				"one of states. status: an agent's reported state and the foreground process. list: every pane in ",
 				"this session with its state. rename: relabel a terminal (label) or the tab that holds it (tab). ",
-				"focus: show a pane to the user. close: close it. watch: return at once and report the pane's agent ",
+				"focus: show a pane to the user. close: close it (or its whole tab, with tab: true). move: move a pane ",
+				"next to another pane, in the same tab or another one. watch: return at once and report the pane's agent ",
 				"later, when it is done, blocked, ",
 				"errored or stalled, as a rex-watch message with its last screen lines.",
 			].join(""),
@@ -56,24 +59,49 @@ export const rexParameters = Type.Object({
 	placement: Type.Optional(stringEnumeration(REX_PLACEMENTS, {
 		description:
 			[
-				"open: a new tab (default), a pane split to the right of or below this one (or below the pane in ",
-				"anchor), or a floating pane over this tab (like the user's ctrl+- scratch terminal) for a ",
-				"short-lived look the user should not lose their layout to.",
+				"open: a new tab (default), a pane split to the right of or below this one (or the pane in anchor), ",
+				"or a floating pane over this tab (like the user's ctrl+- scratch terminal) for a short-lived look ",
+				"the user should not lose their layout to. move: right (default) or below.",
 			].join(""),
 	})),
-	tab: Type.Optional(Type.String({
-		minLength: 1,
-		maxLength: 60,
+	tab: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 60 }), Type.Boolean()], {
 		description: [
 			"open with placement tab: the name of the new tab. rename: the new name of the tab that holds block ",
-			"(label, tab or both).",
+			"(label, tab or both). close: true closes the tab that holds block instead of the pane; it refuses when ",
+			"the tab holds other panes unless force is true, and always when it holds this Pi's own pane.",
+		].join(""),
+	})),
+	force: Type.Optional(Type.Boolean({
+		description: "close with tab: true: close the tab even when it holds panes other than block. Default false.",
+	})),
+	prompt: Type.Optional(Type.String({
+		minLength: 1,
+		description: [
+			"open: for a terminal that runs an agent (pi): after it opens, wait until the agent reports idle, ",
+			"type this text and press enter, and wait until the agent starts working. Fails with a clear error if ",
+			"the agent never gets idle or never starts; the terminal stays open.",
+		].join(""),
+	})),
+	startTimeout: Type.Optional(Type.Integer({
+		minimum: 1,
+		maximum: MAXIMUM_START_TIMEOUT_SECONDS,
+		description: [
+			"open with prompt: seconds to wait for the agent to report idle before giving up. Default 120. ",
+			"(timeout means the total watch time here, so the start has its own.)",
+		].join(""),
+	})),
+	watch: Type.Optional(Type.Boolean({
+		description: [
+			"open: start watching the new pane right after it opens (and after prompt was accepted), as the watch ",
+			"action does, with lines and timeout. Default false.",
 		].join(""),
 	})),
 	anchor: Type.Optional(Type.String({
 		minLength: 1,
 		description: [
 			"open with placement right or below: the pane to split, by label, block id, or id ending, instead of ",
-			"this Pi's own pane. The new pane lands in the tab of that pane.",
+			"this Pi's own pane; the new pane lands in the tab of that pane. move: the pane to move block next to ",
+			"(required).",
 		].join(""),
 	})),
 	focus: Type.Optional(Type.Boolean({
@@ -83,9 +111,17 @@ export const rexParameters = Type.Object({
 		minLength: 1,
 		description:
 			[
-				"read, send, wait, status, rename, focus, close, watch: a pane in this session by label, block id, or id ",
-				"ending (as `list` shows them). send, rename and close reach every pane but this Pi's own.",
+				"read, send, wait, status, rename, focus, close, watch, move: a pane in this session by label, block ",
+				"id, or id ending (as `list` shows them). send, rename, close and move reach every pane but this Pi's ",
+				"own.",
 			].join(""),
+	})),
+	blocks: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
+		minItems: 1,
+		description: [
+			"watch: several panes, each watched on its own, instead of block (give one of them). Each result ",
+			"arrives as its own rex-watch message.",
+		].join(""),
 	})),
 	text: Type.Optional(Type.String({
 		minLength: 1,
@@ -100,8 +136,8 @@ export const rexParameters = Type.Object({
 		minimum: 1,
 		maximum: MAXIMUM_SCREEN_LINES,
 		description: [
-			"read, watch: how many of the last screen lines to return (watch: to report). Default 200 for read, ",
-			"18 for watch.",
+			"read, watch, open with watch: how many of the last screen lines to return (watch: to report). ",
+			"Default 200 for read, 18 for watch.",
 		].join(""),
 	})),
 	pattern: Type.Optional(Type.String({
@@ -146,8 +182,9 @@ export const rexParameters = Type.Object({
 		minimum: 1,
 		maximum: MAXIMUM_WAIT_SECONDS,
 		description: [
-			"wait, send with wait: seconds to wait before giving up; nothing is stopped then. Default 600. watch: ",
-			"the total seconds to watch, before the pane is reported as still running. Default 3000.",
+			"wait, send with wait: seconds to wait before giving up; nothing is stopped then. Default 600. watch, ",
+			"open with watch: the total seconds to watch, before the pane is reported as still running. ",
+			"Default 3000.",
 		].join(""),
 	})),
 });

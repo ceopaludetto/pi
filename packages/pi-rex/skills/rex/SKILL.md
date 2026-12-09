@@ -11,7 +11,7 @@ a table of a document, but send real work back to the subagent that owns it, bec
 context.
 
 Follow the user's own conventions for worktrees, models and names when they have them, for example in another skill
-or in AGENTS.md. For Rex commands this skill does not cover, `rex skill show` prints the guide of the installed Rex CLI.
+or in AGENTS.md.
 
 ## 1. Prepare the context
 
@@ -51,22 +51,29 @@ decisions needs a large one.
 
 ## 4. Launch in tabs
 
-Use the `rex` tool to open, name, send to, watch, read and close panes and tabs. Group subagents by wave or area, up to four
-per tab, without taking the user's focus:
+Use the `rex` tool for everything about panes and tabs. Group subagents by wave or area, up to four per tab, without
+taking the user's focus:
 
-1. Open the first subagent of the group in a new tab, and name the tab:
-   `rex({action: "open", placement: "tab", tab, label, cwd, command})`.
+1. Open the first subagent of the group in a new tab, name the tab, start the agent with its prompt and watch it, in
+   one call: `rex({action: "open", placement: "tab", tab, label, cwd, command, prompt, watch: true})`. The command
+   starts the agent, for example `pi --model <name>:<level> --name "<label>"`. `prompt` waits until the agent is idle,
+   types the text and presses enter, and waits until the agent is working. Make it short and point at the rules file
+   and the task file. Add `--skill <directory>` to the command for skills that live outside the worktree, and set
+   environment variables the task needs with `env NAME=value`.
 2. Put the next subagents in the group's tab by splitting beside a pane already there, with `anchor` (its label or
-   block id): `rex({action: "open", placement: "right", anchor, label, cwd, command})`, then `placement: "below"`
-   under each of the two. Without `anchor`, `right` and `below` split your own pane. Keep addressing the
-   subagents with the `rex` tool by label.
-3. To regroup panes that are already open, move them into a tab with the CLI: `rex move <block> right <anchor>`. It
-   works across tabs of the same session. The tool cannot move a pane yet.
+   block id): `rex({action: "open", placement: "right", anchor, label, cwd, command, prompt, watch: true})`, then
+   `placement: "below"` under each of the two. Without `anchor`, `right` and `below` split your own pane. Keep
+   addressing the subagents by label.
+3. To regroup panes that are already open, move one next to another, also from another tab:
+   `rex({action: "move", block, anchor, placement: "right"})` (or `"below"`). The tool refuses to move your own
+   pane.
 
-- The command starts the subagent, for example `pi --model <name>:<level> --name "<label>"`. Add `--skill <directory>`
-  for skills that live outside the worktree, and set environment variables the task needs with `env NAME=value`.
-- Wait until each pane is idle, then send a short prompt that points at the rules file and the task file:
-  `rex({action: "wait", block, states: ["idle"]})`, then `rex({action: "send", block, text, keys: ["enter"]})`.
+- If `open` fails with an error that says the terminal opened but the agent did not get idle, read the pane
+  (`rex({action: "read", block, lines: 30})`). A pane that waits for something else needs your answer. The pane stays open and keeps its
+  label, so once the agent is idle send the prompt yourself with `rex({action: "send", block, text, keys: ["enter"]})`
+  and watch it with `rex({action: "watch", block})`. For a start that is only slow, close the pane and open it again
+  with a longer `startTimeout`.
+- Without `prompt`, wait until the pane is idle with `rex({action: "wait", block, states: ["idle"]})` before you send.
 
 ## 5. Name tabs and panes
 
@@ -79,11 +86,12 @@ the wave), so the user can follow the work without asking. Use `rex({action: "re
 
 ## 6. Watch
 
-- After sending the prompts, watch each pane with `rex({action: "watch", block})` and keep working. The call returns
-  at once, and the footer shows the watched panes. Each result arrives later as a `rex-watch` message with the last
-  screen lines, when the pane's agent is `done`, `blocked` or `error`, or `stalled` when its screen did not change
-  during a whole wait round. Do not poll watched panes with `wait` or `read`. `/background` lists the watches and
-  `/background cancel <block|all>` stops them.
+- Watch each subagent: with `watch: true` on `open` as above, or with `rex({action: "watch", block})` for a pane that
+  is already open. `rex({action: "watch", blocks: [...]})` watches several panes at once, each with its own report. The
+  call returns at once, and the footer shows the watched panes, so keep working. Each result arrives later as a
+  `rex-watch` message with the last screen lines, when the pane's agent is `done`, `blocked` or `error`, or
+  `stalled` when its screen did not change during a whole wait round. Do not poll watched panes with `wait` or
+  `read`. `/background` lists the watches and `/background cancel <block|all>` stops them.
 - After answering or correcting a pane, watch it again.
 - A pane that reports `done` may be waiting for an answer. Read its last message before treating it as finished.
 - A `stalled` report, the same tool call on screen for many minutes, a growing elapsed time on one command, or an
@@ -114,8 +122,10 @@ the wave), so the user can follow the work without asking. Use `rex({action: "re
 
 ## 8. Close
 
-- Close a pane only after its pull request is merged, with `rex({action: "close", block})`. Close a tab when its last
-  pane is gone, with `rex window close <window>`.
+- Close a pane only after its pull request is merged, with `rex({action: "close", block})`. A tab closes with its last
+  pane. To close a whole tab at once, use `rex({action: "close", block, tab: true})` with any pane of it: the tool
+  refuses while the tab holds other panes, so check that all of them are merged and pass `force: true` only then. It
+  never closes the tab that holds your own pane.
 - Keep any shared task list current at the end of each wave: states, pull request numbers, decisions.
 - Ask before removing worktrees or deleting branches, and list them for the user at the end.
 - Report what was merged, what is blocked and why, and which decisions the user still has to make.

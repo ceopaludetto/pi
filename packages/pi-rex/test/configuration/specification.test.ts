@@ -17,6 +17,11 @@ describe("specification", () => {
 		assert.include(promptGuidelines.join(" "), "Do not poll panes that rex watch is watching");
 		assert.include(promptGuidelines.join(" "), "rex open's anchor");
 		assert.include(description, "Name a new tab with tab");
+		assert.include(description, "move panes between tabs");
+		assert.include(description, "close a tab with close and tab");
+		assert.include(description, "prompt");
+		assert.include(promptGuidelines.join(" "), "rex watch with blocks");
+		assert.include(promptGuidelines.join(" "), "force");
 		assert.strictEqual(specification.tools.rex.executionMode, "sequential");
 	});
 });

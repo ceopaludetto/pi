@@ -1,7 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Result from "effect/Result";
 
-import { openedBlock, openedWindow, panesOf, portsOf, processOf, statusOf, windowOf } from "~/utilities/decoders";
+import {
+	openedBlock,
+	openedWindow,
+	panesOf,
+	portsOf,
+	processOf,
+	statusOf,
+	windowBlocksOf,
+	windowOf,
+} from "~/utilities/decoders";
 
 describe("openedBlock", () => {
 	it("takes the first block id rex run printed", () => {
@@ -11,6 +20,32 @@ describe("openedBlock", () => {
 	it("is undefined for output without one", () => {
 		assert.isUndefined(openedBlock(`{"block_ids":[]}`));
 		assert.isUndefined(openedBlock("not json"));
+	});
+});
+
+describe("windowBlocksOf", () => {
+	const view = JSON.stringify({
+		windows: [
+			{ window_id: "window:one", layers: [{ blocks: [{ block_id: "block:a" }] }] },
+			{
+				window_id: "window:two",
+				layers: [{ blocks: [{ block_id: "block:b" }, { block_id: "block:c" }] }, { blocks: [{ block_id: "block:f" }] }],
+			},
+		],
+	});
+
+	it("lists every block of the window that holds a block, floating layers included", () => {
+		assert.deepStrictEqual(windowBlocksOf(view, "block:c"), {
+			window: "window:two",
+			blocks: ["block:b", "block:c", "block:f"],
+		});
+
+		assert.deepStrictEqual(windowBlocksOf(view, "block:a"), { window: "window:one", blocks: ["block:a"] });
+	});
+
+	it("is undefined for a block in no window, or output that does not decode", () => {
+		assert.isUndefined(windowBlocksOf(view, "block:gone"));
+		assert.isUndefined(windowBlocksOf("not json", "block:a"));
 	});
 });
 

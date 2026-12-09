@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 
 import { assert, describe, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 import { fake } from "./support/fake";
 import program from "~/program";
@@ -76,6 +76,130 @@ describe("program", () => {
 		await started.command("background", "", commandContext);
 
 		assert.strictEqual(notify.mock.calls[1]?.[0], "No background watches");
+
+		await started.dispose();
+	});
+
+	it("watches several panes with blocks, one watch each", async () => {
+		const started = program.start(pi);
+		const notify = vi.fn();
+		const commandContext = fake<ExtensionCommandContext>({ ui: { notify } });
+
+		const result = await started.tool(
+			"rex",
+			{ action: "watch", blocks: ["agent", "other"], timeout: 60 },
+			undefined,
+			toolContext,
+		);
+
+		assert.strictEqual(textOf(result), "Watching agent, other.");
+
+		await started.command("background", "", commandContext);
+
+		assert.match(notify.mock.calls[0]?.[0], /^agent \d+s · other \d+s$/);
+
+		await started.dispose();
+	});
+});
+
+/** What a pane whose agent reports no status prints for the calls a prompt start makes. */
+function silent(commandArguments: string[]): string {
+	if (commandArguments[0] === "run")
+		return `{"window_id":"window:w","block_ids":["block:new"]}`;
+
+	return commandArguments[4] === "program_status" ? `{"records":[]}` : "";
+}
+
+describe("program: open with prompt and watch", () => {
+	// The program reads where pi runs from the environment when its services are built.
+	beforeEach(() => {
+		vi.stubEnv("REX_BLOCK", "block:pi");
+		vi.stubEnv("REX_SESSION", "session:s");
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	/** A pane whose agent is idle until it gets its prompt (the enter key), then works. */
+	function agentExec() {
+		let entered = false;
+
+		return vi.fn(async (_binary: string, commandArguments: string[]): Promise<Execution> => {
+			const [command = ""] = commandArguments;
+			const succeed = (stdout: string): Execution => ({ stdout, stderr: "", code: 0, killed: false });
+
+			if (command === "send-key")
+				entered = true;
+
+			if (command === "run")
+				return succeed(`{"window_id":"window:w","block_ids":["block:new"]}`);
+
+			if (commandArguments[4] === "program_status") {
+				return succeed(entered
+					? `{"records":[{"state":"working","updated_at":"2026-01-01T00:00:05Z","app":"pi"}]}`
+					: `{"records":[{"state":"idle","updated_at":"2026-01-01T00:00:00Z","app":"pi"}]}`);
+			}
+
+			return succeed("");
+		});
+	}
+
+	it("starts the agent with the prompt, then the watch, in one call", async () => {
+		const agent = agentExec();
+		const started = program.start(fake<ExtensionAPI>({ exec: agent, sendMessage }));
+		const notify = vi.fn();
+		const commandContext = fake<ExtensionCommandContext>({ ui: { notify } });
+
+		const result = await started.tool(
+			"rex",
+			{ action: "open", command: "pi", label: "A1", cwd: "/tmp", prompt: "Go", watch: true, lines: 5, timeout: 60 },
+			undefined,
+			toolContext,
+		);
+
+		assert.include(textOf(result), "Opened tab \"A1\" (block:new)");
+		assert.include(textOf(result), "Its agent took the prompt and started a turn.");
+		assert.include(textOf(result), "Watching A1.");
+		assert.deepInclude(result.details, { block: "block:new", label: "A1", prompted: true, watching: true });
+
+		const typed = agent.mock.calls.flatMap(([, commandArguments]) =>
+			commandArguments[0] === "send" ? [commandArguments.at(-1)] : []);
+
+		assert.deepStrictEqual(typed, ["Go"]);
+
+		await started.command("background", "", commandContext);
+
+		assert.match(notify.mock.calls[0]?.[0], /^A1 \d+s$/);
+
+		await started.dispose();
+	});
+
+	it("does not watch when the agent never takes the prompt", async () => {
+		const silentExec = vi.fn(async (_binary: string, commandArguments: string[]): Promise<Execution> => ({
+			stdout: silent(commandArguments),
+			stderr: "",
+			code: 0,
+			killed: false,
+		}));
+
+		const started = program.start(fake<ExtensionAPI>({ exec: silentExec, sendMessage }));
+
+		const notify = vi.fn();
+		const commandContext = fake<ExtensionCommandContext>({ ui: { notify } });
+
+		const rejection = await started.tool(
+			"rex",
+			{ action: "open", command: "pi", label: "A1", cwd: "/tmp", prompt: "Go", watch: true, startTimeout: 1 },
+			undefined,
+			toolContext,
+		).then(() => "resolved", (error: Error) => error.message);
+
+		assert.include(rejection, "opened \"A1\" (block:new), but its agent did not report idle within 1 s");
+
+		await started.command("background", "", commandContext);
+
+		assert.strictEqual(notify.mock.calls[0]?.[0], "No background watches");
 
 		await started.dispose();
 	});

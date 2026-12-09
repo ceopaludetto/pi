@@ -74,15 +74,30 @@ function isAgentState(state: string): state is AgentState {
 	return (AGENT_STATES as readonly string[]).includes(state);
 }
 
-/** The window holding `block` in a `session.view` result, or undefined when none does or it does not decode. */
-export function windowOf(standardOutput: string, block: string): string | undefined {
+/** A tab and every block in its layers, floating ones included. */
+export type WindowBlocks = {
+	readonly window: string;
+	readonly blocks: readonly string[];
+};
+
+/** The window holding `block` in a `session.view` result, with all its blocks; undefined when none holds it. */
+export function windowBlocksOf(standardOutput: string, block: string): WindowBlocks | undefined {
 	return Result.match(decodeSessionView(standardOutput), {
 		onFailure: () => undefined,
-		onSuccess: (view) =>
-			view.windows.find((window) =>
-				window.layers.some((layer) => layer.blocks.some((candidate) => candidate.block_id === block)),
-			)?.window_id,
+		onSuccess: (view) => {
+			const blocksOf = (window: (typeof view.windows)[number]) =>
+				window.layers.flatMap((layer) => layer.blocks.map((candidate) => candidate.block_id));
+
+			const holding = view.windows.find((window) => blocksOf(window).includes(block));
+
+			return holding === undefined ? undefined : { window: holding.window_id, blocks: blocksOf(holding) };
+		},
 	});
+}
+
+/** The window holding `block` in a `session.view` result, or undefined when none does or it does not decode. */
+export function windowOf(standardOutput: string, block: string): string | undefined {
+	return windowBlocksOf(standardOutput, block)?.window;
 }
 
 /**
