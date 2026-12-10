@@ -1,5 +1,11 @@
 # @ceo.paludetto/pi-starship
 
+## 0.4.0
+
+### Minor Changes
+
+- [#25](https://github.com/ceopaludetto/pi/pull/25) [`e9a0a29`](https://github.com/ceopaludetto/pi/commit/e9a0a294f1b2182a5f95930170d850a1add3b732) - Show the model as `<model> / <subscription>` using the provider's display name from pi, instead of a name formatted by pi-starship. The thinking level follows in parentheses.
+
 ## 0.3.0
 
 ### Minor Changes
