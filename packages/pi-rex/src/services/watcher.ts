@@ -32,10 +32,9 @@ type Watches = ReadonlyMap<string, Watch>;
 
 /**
  * The text of the footer status while panes are watched: the watches still running and every watch started since
- * the status was last empty, such as `🦖(2/5)` after three of five panes reported. The dinosaur has no text
- * presentation in Unicode, so it stays in color.
+ * the status was last empty, such as `●(2/5)` after three of five panes reported.
  */
-export const statusText = (running: number, total: number): string => `🦖(${running}/${total})`;
+export const statusText = (running: number, total: number): string => `●(${running}/${total})`;
 
 /**
  * What a report says of the pane: the agent's reply when there is one, else the last `lines` of the screen, with
