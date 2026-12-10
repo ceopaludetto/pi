@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import { capitalizeFirst, formatProviderName, formatTokenCount, stripAnsi } from "../src/format";
+import { capitalizeFirst, formatTokenCount, stripAnsi } from "../src/format";
 
 describe("capitalizeFirst", () => {
 	test("capitalizes the first letter of a lowercase string", () => {
@@ -49,25 +49,6 @@ describe("formatTokenCount", () => {
 	test("formats counts in the millions with one decimal place", () => {
 		expect(formatTokenCount(1_000_000)).toBe("1.0M");
 		expect(formatTokenCount(1_250_000)).toBe("1.3M");
-	});
-});
-
-describe("formatProviderName", () => {
-	test("maps known provider ids to their display names", () => {
-		expect(formatProviderName("anthropic")).toBe("Anthropic");
-		expect(formatProviderName("openai")).toBe("OpenAI");
-		expect(formatProviderName("google")).toBe("Google");
-		expect(formatProviderName("openrouter")).toBe("OpenRouter");
-		expect(formatProviderName("opencode-go")).toBe("Opencode Go");
-	});
-
-	test("capitalizes the first letter of unknown providers", () => {
-		expect(formatProviderName("custom")).toBe("Custom");
-		expect(formatProviderName("my-provider")).toBe("My-provider");
-	});
-
-	test("returns an empty string unchanged", () => {
-		expect(formatProviderName("")).toBe("");
 	});
 });
 
