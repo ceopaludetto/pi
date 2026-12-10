@@ -91,8 +91,6 @@ export const MAXIMUM_REASON_CHARACTERS = 240;
 /** The key the footer status is published under; pi-starship shows it as `status:rex`. */
 export const STATUS_KEY = "rex";
 
-export const STATUS_REFRESH_MILLISECONDS = 1000;
-
 /** The custom message type of a watch report. */
 export const MESSAGE_TYPE = "rex-watch";
 

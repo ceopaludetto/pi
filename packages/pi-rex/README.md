@@ -102,10 +102,10 @@ A watch runs on a fiber of the extension's runtime, not in the turn that started
 stop it. It runs the same requests as the other actions on the same service instead of calling the tool again, so its
 polls do not run `tool_call` hooks and do not show up as tool calls.
 
-While panes are watched, the footer status `rex` shows `Watching <block> <elapsed> · <block> <elapsed>`. With
+While panes are watched, the footer status `rex` shows `🦖(<running>/<total>)`: the watches still running and every watch started since the status was last empty, so `🦖(2/5)` means three of five panes have reported. With
 [pi-starship](https://www.npmjs.com/package/@ceo.paludetto/pi-starship) it appears as the `status:rex` module.
 
-`/background` lists the watched panes. `/background cancel <block|all>` stops watching one pane or all of them; a
+`/background` lists the watched panes with their elapsed times. `/background cancel <block|all>` stops watching one pane or all of them; a
 cancelled watch sends no report.
 
 ## The `rex` skill
