@@ -1,7 +1,7 @@
 {
 	"name": "@ceo.paludetto/pi-starship",
 	"type": "module",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "Starship-style status bar for pi with configurable path, model, token and extension status segments",
 	"author": {
 		"name": "Carlos Paludetto",

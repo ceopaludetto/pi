@@ -1,7 +1,7 @@
 {
 	"name": "@ceo.paludetto/pi-rex",
 	"type": "module",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "Rex terminal tool for pi, built on Effect: open, drive and watch Rex panes and their agents",
 	"author": {
 		"name": "Carlos Paludetto",

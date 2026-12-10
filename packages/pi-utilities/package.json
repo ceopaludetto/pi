@@ -1,7 +1,7 @@
 {
 	"name": "@ceo.paludetto/pi-utilities",
 	"type": "module",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "Shared internal color and formatting utilities for pi packages",
 	"author": {
 		"name": "Carlos Paludetto",

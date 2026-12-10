@@ -1,5 +1,11 @@
 # @ceo.paludetto/pi-utilities
 
+## 0.4.0
+
+### Minor Changes
+
+- [#25](https://github.com/ceopaludetto/pi/pull/25) [`03098db`](https://github.com/ceopaludetto/pi/commit/03098db6bc83cfb8c54bee3cd50834b8a968855e) - Remove `formatProviderName`. pi-starship now takes the provider display name from pi.
+
 ## 0.3.0
 
 ## 0.2.0
