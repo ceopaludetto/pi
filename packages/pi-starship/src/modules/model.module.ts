@@ -1,4 +1,4 @@
-import { bold, capitalizeFirst, cyan, dim, formatProviderName, magenta } from "@ceo.paludetto/pi-utilities";
+import { bold, capitalizeFirst, cyan, dim, magenta } from "@ceo.paludetto/pi-utilities";
 
 import { Module } from "~/utilities/types";
 
@@ -9,13 +9,13 @@ export class ModelModule extends Module {
 		if (!model)
 			return null;
 
-		const provider = formatProviderName(model.provider);
+		const subscription = this.context.modelRegistry.getProviderDisplayName(model.provider);
 		const thinkingLevel = this.context.getThinkingLevel();
 
-		const parenthesisContent = thinkingLevel !== "off"
-			? `${provider}${dim("/")}${cyan(capitalizeFirst(thinkingLevel))}`
-			: provider;
+		const subscriptionLabel = `${bold(magenta(model.name))}${dim(" / ")}${subscription}`;
 
-		return `${bold(magenta(model.name))}${dim(" (")}${parenthesisContent}${dim(")")}`;
+		return thinkingLevel !== "off"
+			? `${subscriptionLabel}${dim(" (")}${cyan(capitalizeFirst(thinkingLevel))}${dim(")")}`
+			: subscriptionLabel;
 	}
 }
