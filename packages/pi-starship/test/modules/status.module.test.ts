@@ -9,6 +9,7 @@ function createContext(statuses: Record<string, string>): ModuleContext {
 		getStatuses: (): ReadonlyMap<string, string> => new Map(Object.entries(statuses)),
 		getThinkingLevel: () => "off",
 		getWidth: () => 120,
+		getWorking: () => undefined,
 	};
 
 	return context as ModuleContext;

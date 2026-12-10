@@ -35,6 +35,7 @@ function render(usages: TestUsage[], contextUsage?: ContextUsage): string | null
 		getStatuses: (): ReadonlyMap<string, string> => new Map(),
 		getThinkingLevel: () => "off",
 		getWidth: () => 120,
+		getWorking: () => undefined,
 		getContextUsage: () => contextUsage,
 		sessionManager: { getBranch: () => usages.map(assistantEntry) },
 	};

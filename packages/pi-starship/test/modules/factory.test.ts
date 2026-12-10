@@ -7,11 +7,13 @@ import { ModelModule } from "../../src/modules/model.module";
 import { StarshipModule } from "../../src/modules/starship.module";
 import { StatusModule } from "../../src/modules/status.module";
 import { TokensModule } from "../../src/modules/tokens.module";
+import { WorkingModule } from "../../src/modules/working.module";
 
 const context = {
 	getStatuses: (): ReadonlyMap<string, string> => new Map([["rex-watch", "Watching A1"]]),
 	getThinkingLevel: () => "off",
 	getWidth: () => 120,
+	getWorking: () => undefined,
 } as ModuleContext;
 
 describe("createModule", () => {
@@ -19,6 +21,7 @@ describe("createModule", () => {
 		["starship", StarshipModule],
 		["model", ModelModule],
 		["tokens", TokensModule],
+		["working", WorkingModule],
 	] as const)("creates the %s module", (name, moduleClass) => {
 		expect(createModule(name, context)).toBeInstanceOf(moduleClass);
 	});

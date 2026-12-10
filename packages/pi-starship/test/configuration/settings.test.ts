@@ -8,6 +8,7 @@ const decode = Schema.decodeUnknownSync(starshipSettingsSchema);
 describe("starshipSettingsSchema", () => {
 	test("defaults the layout when omitted", () => {
 		expect(decode({})).toEqual({
+			horizontalPadding: 0,
 			left: ["starship"],
 			right: ["model", "tokens"],
 		});
@@ -19,6 +20,7 @@ describe("starshipSettingsSchema", () => {
 
 	test("accepts status modules in any position", () => {
 		expect(decode({ right: ["status:rex-watch", "model", "tokens"] })).toEqual({
+			horizontalPadding: 0,
 			left: ["starship"],
 			right: ["status:rex-watch", "model", "tokens"],
 		});
@@ -26,6 +28,18 @@ describe("starshipSettingsSchema", () => {
 
 	test("accepts an empty side", () => {
 		expect(decode({ left: [] }).left).toEqual([]);
+	});
+
+	test("accepts the working module and a padding", () => {
+		expect(decode({ horizontalPadding: 2, left: ["starship", "working"] })).toEqual({
+			horizontalPadding: 2,
+			left: ["starship", "working"],
+			right: ["model", "tokens"],
+		});
+	});
+
+	test("rejects a negative padding", () => {
+		expect(() => decode({ horizontalPadding: -1 })).toThrow();
 	});
 
 	test("rejects an unknown module", () => {

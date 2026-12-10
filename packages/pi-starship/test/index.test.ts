@@ -40,15 +40,16 @@ async function startSession() {
 
 	const notify = vi.fn();
 	const setFooter = vi.fn();
+	const setWorkingVisible = vi.fn();
 	const context = fake<ExtensionContext>({
 		cwd: tmpdir(),
-		ui: fake<ExtensionContext["ui"]>({ notify, setFooter }),
+		ui: fake<ExtensionContext["ui"]>({ notify, setFooter, setWorkingVisible }),
 	});
 
 	StarshipExtension(pi);
 	await on.mock.calls.find(([name]) => name === "session_start")?.[1]({ type: "session_start" }, context);
 
-	return { notify, setFooter };
+	return { notify, setFooter, setWorkingVisible };
 }
 
 describe("StarshipExtension", () => {
@@ -75,6 +76,20 @@ describe("StarshipExtension", () => {
 
 		expect(notify).toHaveBeenCalledWith(expect.stringContaining("pi-starship uses its default layout"), "warning");
 		expect(setFooter).toHaveBeenCalledOnce();
+	});
+
+	test("hides pi's working row when the layout has the working module", async () => {
+		await seed(JSON.stringify({ left: ["working"] }));
+
+		const { setWorkingVisible } = await startSession();
+
+		expect(setWorkingVisible).toHaveBeenCalledWith(false);
+	});
+
+	test("keeps pi's working row without the working module", async () => {
+		const { setWorkingVisible } = await startSession();
+
+		expect(setWorkingVisible).not.toHaveBeenCalled();
 	});
 
 	test("warns when the settings file is not valid JSON", async () => {
