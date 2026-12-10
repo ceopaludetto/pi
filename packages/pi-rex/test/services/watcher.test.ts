@@ -130,7 +130,7 @@ describe("Watcher with several panes", () => {
 
 			assert.strictEqual(textOf(result), "Watching a, b.");
 			assert.deepStrictEqual(result.details, { blocks: "a, b", started: 2 });
-			assert.strictEqual(statuses.at(-1), "🦖(2/2)");
+			assert.strictEqual(statuses.at(-1), "●(2/2)");
 
 			yield* settle;
 
@@ -207,12 +207,12 @@ describe("Watcher", () => {
 			yield* watcher.start(watchOf("agent"), context);
 			yield* watcher.start(watchOf("other"), context);
 
-			assert.strictEqual(statuses.at(-1), "🦖(2/2)");
+			assert.strictEqual(statuses.at(-1), "●(2/2)");
 
 			yield* watcher.cancel("agent");
 			yield* settle;
 
-			assert.strictEqual(statuses.at(-1), "🦖(1/2)");
+			assert.strictEqual(statuses.at(-1), "●(1/2)");
 
 			yield* watcher.cancel("all");
 			yield* settle;
@@ -228,7 +228,7 @@ describe("Watcher", () => {
 
 			yield* watcher.start(watchOf("third"), context);
 
-			assert.strictEqual(statuses.at(-1), "🦖(1/1)");
+			assert.strictEqual(statuses.at(-1), "●(1/1)");
 		}));
 
 	it.effect("does not watch a pane twice", () =>
