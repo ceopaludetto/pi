@@ -1,5 +1,11 @@
 # @ceo.paludetto/pi-starship
 
+## 0.3.0
+
+### Minor Changes
+
+- [#22](https://github.com/ceopaludetto/pi/pull/22) [`482430e`](https://github.com/ceopaludetto/pi/commit/482430e9e5818a8b9bbd5afeb744541ef8d9317c) - Add the `horizontalPadding` setting, default `0`, so the footer lines up with the prompt (it had one space on each side before). Add the `working` module, a spinner shown while the agent runs, which hides pi's own working row when it is in the layout.
+
 ## 0.2.0
 
 ### Minor Changes

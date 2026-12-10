@@ -1,5 +1,11 @@
 # @ceo.paludetto/pi-rex
 
+## 0.3.0
+
+### Minor Changes
+
+- [#23](https://github.com/ceopaludetto/pi/pull/23) [`4113ba1`](https://github.com/ceopaludetto/pi/commit/4113ba1ac2b4267dff6aea6696be4d47fcb4ddf6) - Shorten the `rex` footer status to `●(<running>/<total>)`, the watches still running and the watches started since the status was last empty. `/background` still lists each watched pane with its elapsed time.
+
 ## 0.2.0
 
 ### Minor Changes
