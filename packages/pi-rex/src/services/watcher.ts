@@ -14,9 +14,8 @@ import * as Ref from "effect/Ref";
 
 import { reply, Terminals } from "./terminals";
 import { watchPane } from "./watch-pane";
-import { MESSAGE_TYPE, STATUS_KEY, STATUS_REFRESH_MILLISECONDS } from "~/configuration/settings";
+import { MESSAGE_TYPE, STATUS_KEY } from "~/configuration/settings";
 import { PiApi } from "~/utilities/define-program";
-import { describeWatches } from "~/utilities/descriptions";
 import { formatDuration } from "~/utilities/duration";
 import { cleanScreen } from "~/utilities/screen";
 
@@ -31,8 +30,12 @@ export type Watch = {
 
 type Watches = ReadonlyMap<string, Watch>;
 
-/** The text of the footer status while panes are watched. */
-const statusText = (watches: readonly Watch[], now: number): string => `Watching ${describeWatches(watches, now)}`;
+/**
+ * The text of the footer status while panes are watched: the watches still running and every watch started since
+ * the status was last empty, such as `🦖(2/5)` after three of five panes reported. The dinosaur has no text
+ * presentation in Unicode, so it stays in color.
+ */
+export const statusText = (running: number, total: number): string => `🦖(${running}/${total})`;
 
 /**
  * What a report says of the pane: the agent's reply when there is one, else the last `lines` of the screen, with
@@ -80,43 +83,23 @@ export class Watcher extends Context.Service<Watcher, {
 			const scope = yield* Effect.scope;
 			const watches = yield* Ref.make<Watches>(new Map());
 			const contextReference = yield* Ref.make<ExtensionContext | undefined>(undefined);
-			const ticker = yield* Ref.make<Fiber.Fiber<never> | undefined>(undefined);
+			const total = yield* Ref.make(0);
 
 			const list = Effect.map(Ref.get(watches), (current) => [...current.values()]);
 
-			/** Publishes the status for the watches that run now, or clears it. */
-			const publish = Effect.gen(function* () {
+			/** Publishes the status for the watches that run now, or clears it and starts a new count when none does. */
+			const render: Effect.Effect<void> = Effect.gen(function* () {
+				const running = (yield* list).length;
+
+				if (running === 0)
+					yield* Ref.set(total, 0);
+
 				const context = yield* Ref.get(contextReference);
 
 				if (!context?.hasUI)
 					return;
 
-				const current = yield* list;
-				const now = yield* Clock.currentTimeMillis;
-
-				context.ui.setStatus(STATUS_KEY, current.length === 0 ? undefined : statusText(current, now));
-			});
-
-			/** Keeps the elapsed times in the status fresh while any watch runs, and stops when none does. */
-			const render: Effect.Effect<void> = Effect.gen(function* () {
-				yield* publish;
-
-				const current = yield* list;
-				const running = yield* Ref.get(ticker);
-
-				if (current.length === 0 && running !== undefined) {
-					yield* Ref.set(ticker, undefined);
-					yield* Fiber.interrupt(running);
-
-					return;
-				}
-
-				if (current.length > 0 && running === undefined) {
-					const refresh = Effect.forever(Effect.andThen(Effect.sleep(STATUS_REFRESH_MILLISECONDS), publish));
-					const fiber = yield* Effect.forkIn(refresh, scope);
-
-					yield* Ref.set(ticker, fiber);
-				}
+				context.ui.setStatus(STATUS_KEY, running === 0 ? undefined : statusText(running, yield* Ref.get(total)));
 			});
 
 			const finish = (block: string) =>
@@ -153,6 +136,8 @@ export class Watcher extends Context.Service<Watcher, {
 
 				if (!added)
 					return false;
+
+				yield* Ref.update(total, (count) => count + 1);
 
 				const fiber = yield* watchPane(block, request).pipe(
 					Effect.provideService(Terminals, terminals),

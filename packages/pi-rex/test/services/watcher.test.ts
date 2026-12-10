@@ -130,7 +130,7 @@ describe("Watcher with several panes", () => {
 
 			assert.strictEqual(textOf(result), "Watching a, b.");
 			assert.deepStrictEqual(result.details, { blocks: "a, b", started: 2 });
-			assert.strictEqual(statuses.at(-1), "Watching a 0s · b 0s");
+			assert.strictEqual(statuses.at(-1), "🦖(2/2)");
 
 			yield* settle;
 
@@ -199,7 +199,7 @@ describe("Watcher", () => {
 			);
 		}));
 
-	it.effect("shows plain text under the rex key while a pane is watched, refreshed every second, then clears it", () =>
+	it.effect("counts the running and started watches under the rex key, then clears it and starts over", () =>
 		Effect.gen(function* () {
 			const { watcher } = yield* setup(hangingTerminals);
 			const { context, keys, statuses } = fakeContext();
@@ -207,11 +207,12 @@ describe("Watcher", () => {
 			yield* watcher.start(watchOf("agent"), context);
 			yield* watcher.start(watchOf("other"), context);
 
-			assert.strictEqual(statuses.at(-1), "Watching agent 0s · other 0s");
+			assert.strictEqual(statuses.at(-1), "🦖(2/2)");
 
-			yield* TestClock.adjust(1000);
+			yield* watcher.cancel("agent");
+			yield* settle;
 
-			assert.strictEqual(statuses.at(-1), "Watching agent 1s · other 1s");
+			assert.strictEqual(statuses.at(-1), "🦖(1/2)");
 
 			yield* watcher.cancel("all");
 			yield* settle;
@@ -224,6 +225,10 @@ describe("Watcher", () => {
 			yield* TestClock.adjust(5000);
 
 			assert.strictEqual(statuses.length, published);
+
+			yield* watcher.start(watchOf("third"), context);
+
+			assert.strictEqual(statuses.at(-1), "🦖(1/1)");
 		}));
 
 	it.effect("does not watch a pane twice", () =>
