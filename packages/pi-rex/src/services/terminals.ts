@@ -28,6 +28,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 
 import { RexCommandLine } from "./command-line";
+import { DevenvHook } from "./devenv-hook";
 import { lastReply } from "./last-reply";
 import { SessionFiles } from "./session-files";
 import {
@@ -212,6 +213,7 @@ function makeTerminals(
 	environment: TerminalEnvironment,
 	timing: Timing = DEFAULT_TIMING,
 	sessionFiles: SessionFiles["Service"] = SessionFiles.local,
+	devenvHook: DevenvHook["Service"] = DevenvHook.never,
 ) {
 	const decoded = <Decoded>(
 		commandArguments: readonly string[],
@@ -629,8 +631,10 @@ function makeTerminals(
 						? windowOf(yield* commandLine.run(viewArguments(environment.here)), environment.here.block)
 						: undefined;
 
+					const devenvActivated = request.program.kind === "Command" && (yield* devenvHook.activates(request.cwd));
+
 					const standardOutput = yield* commandLine.run(
-						openArguments(request, beside, environment.shell, window, environment.inherited),
+						openArguments(request, beside, environment.shell, window, environment.inherited, devenvActivated),
 					);
 
 					const block = openedBlock(standardOutput);
@@ -911,9 +915,9 @@ export class Terminals extends Context.Service<Terminals, {
 
 	public static readonly layer = Layer.effect(
 		Terminals,
-		Effect.all([RexCommandLine, SessionFiles]).pipe(
-			Effect.flatMap(([commandLine, files]) =>
-				Terminals.make(commandLine, environmentFrom(process.env), DEFAULT_TIMING, files)),
+		Effect.all([RexCommandLine, SessionFiles, DevenvHook]).pipe(
+			Effect.flatMap(([commandLine, files, devenvHook]) =>
+				Terminals.make(commandLine, environmentFrom(process.env), DEFAULT_TIMING, files, devenvHook)),
 		),
-	).pipe(Layer.provide(Layer.merge(RexCommandLine.layer, SessionFiles.layer)));
+	).pipe(Layer.provide(Layer.mergeAll(RexCommandLine.layer, SessionFiles.layer, DevenvHook.layer)));
 }

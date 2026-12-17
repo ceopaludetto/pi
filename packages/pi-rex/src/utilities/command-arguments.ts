@@ -4,11 +4,17 @@ import { absurd } from "effect/Function";
 
 import { FLOAT_BOUNDS, SHELL_FLAVOR } from "~/configuration/settings";
 
+const DEVENV_HOOK_VARIABLE = "_DEVENV_HOOK_ACTIVATED";
+
 /**
  * Arguments for `open`. A command runs in `shell` and the terminal stays open after it exits.
  * Tabs and splits use `rex run`; a float, which `rex run` cannot make, calls `session.new_layer` over `window`
  * (Pi's, from `windowOf`), or over the active window when that is undefined.
  * Both print JSON with `block_ids`, which `openedBlock` reads.
+ *
+ * With `devenvActivated`, devenv's shell hook would start `devenv shell` in `request.cwd` and swallow a command.
+ * A command then runs as `devenv shell -- <shell> -c <command>`, and `_DEVENV_HOOK_ACTIVATED` is set to the
+ * directory so the hook skips it. A plain shell is left to the hook.
  */
 export function openArguments(
 	request: OpenRequest,
@@ -16,9 +22,12 @@ export function openArguments(
 	shell: string,
 	window: string | undefined,
 	inherited: Inherited = {},
+	devenvActivated = false,
 ): readonly string[] {
 	const { program } = request;
-	const variables = Object.entries(inherited);
+	const wrapped = devenvActivated && program.kind === "Command";
+	const variables = Object.entries(wrapped ? { ...inherited, [DEVENV_HOOK_VARIABLE]: request.cwd } : inherited);
+	const prefix = wrapped ? ["devenv", "shell", "--"] : [];
 
 	switch (request.placement) {
 		case "float": {
@@ -30,7 +39,7 @@ export function openArguments(
 				: {
 						env: environment,
 						cwd: request.cwd,
-						command: [shell, "-c", program.command],
+						command: [...prefix, shell, "-c", program.command],
 						interactive: true,
 						exit: { on_completion: false },
 					};
@@ -54,7 +63,7 @@ export function openArguments(
 
 			const run = program.kind === "Shell"
 				? ["--", shell]
-				: ["--interactive", "--keep-open", "--", shell, "-c", program.command];
+				: ["--interactive", "--keep-open", "--", ...prefix, shell, "-c", program.command];
 
 			const environmentArguments = variables.flatMap(([name, value]) => ["--env", `${name}=${value}`]);
 

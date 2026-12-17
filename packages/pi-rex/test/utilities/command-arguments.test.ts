@@ -164,3 +164,77 @@ describe("open passes Pi's configuration directory on", () => {
 		assert.notInclude([...openArguments(request, here, "/bin/zsh", undefined)], "--env");
 	});
 });
+
+describe("open inside a directory where the devenv hook activates", () => {
+	const command = { kind: "Command", command: "pi 'go'" } as const;
+
+	it("wraps a command for a tab or split and sets the hook variable to the directory", () => {
+		const commandArguments = openArguments(tabRequest, here, "/bin/zsh", undefined, {}, true);
+
+		assert.deepStrictEqual(commandArguments, [
+			"run",
+			"--json",
+			"--focus=false",
+			"--label",
+			"dev",
+			"-c",
+			"/repo",
+			"--env",
+			"_DEVENV_HOOK_ACTIVATED=/repo",
+			"-s",
+			"session:s",
+			"--interactive",
+			"--keep-open",
+			"--",
+			"devenv",
+			"shell",
+			"--",
+			"/bin/zsh",
+			"-c",
+			"pnpm dev",
+		]);
+
+		const request: OpenRequest = { ...tabRequest, program: command, placement: "right" };
+		const split = openArguments(request, here, "/bin/zsh", undefined, {}, true);
+
+		assert.deepStrictEqual(split.slice(-6), ["devenv", "shell", "--", "/bin/zsh", "-c", "pi 'go'"]);
+	});
+
+	it("keeps inherited variables next to the hook variable", () => {
+		const inherited = { PI_CODING_AGENT_DIR: "/a" };
+		const commandArguments = openArguments(tabRequest, here, "/bin/zsh", undefined, inherited, true);
+
+		assert.includeMembers([...commandArguments], ["PI_CODING_AGENT_DIR=/a", "_DEVENV_HOOK_ACTIVATED=/repo"]);
+	});
+
+	it("wraps a command in a float and sets options.env", () => {
+		const request: OpenRequest = { ...tabRequest, placement: "float" };
+		const float = JSON.parse(openArguments(request, here, "/bin/zsh", undefined, {}, true)[5] ?? "");
+
+		assert.deepStrictEqual(float.layout.block.options.command, ["devenv", "shell", "--", "/bin/zsh", "-c", "pnpm dev"]);
+		assert.deepStrictEqual(float.layout.block.options.env, { _DEVENV_HOOK_ACTIVATED: "/repo" });
+	});
+
+	it("leaves a plain shell alone, in a tab and in a float", () => {
+		const shell: OpenRequest = { ...tabRequest, program: { kind: "Shell" } };
+
+		assert.deepStrictEqual(
+			openArguments(shell, here, "/bin/zsh", undefined, {}, true),
+			openArguments(shell, here, "/bin/zsh", undefined),
+		);
+
+		assert.deepStrictEqual(
+			openArguments({ ...shell, placement: "float" }, here, "/bin/zsh", undefined, {}, true),
+			openArguments({ ...shell, placement: "float" }, here, "/bin/zsh", undefined),
+		);
+	});
+
+	it("changes nothing when the hook does not activate", () => {
+		assert.deepStrictEqual(
+			openArguments(tabRequest, here, "/bin/zsh", undefined, {}, false),
+			openArguments(tabRequest, here, "/bin/zsh", undefined),
+		);
+
+		assert.notInclude([...openArguments(tabRequest, here, "/bin/zsh", undefined)], "devenv");
+	});
+});
