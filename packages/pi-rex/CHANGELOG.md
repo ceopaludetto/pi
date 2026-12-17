@@ -1,5 +1,11 @@
 # @ceo.paludetto/pi-rex
 
+## 0.4.1
+
+### Patch Changes
+
+- [#27](https://github.com/ceopaludetto/pi/pull/27) [`604cc89`](https://github.com/ceopaludetto/pi/commit/604cc899edb9ae28ecf1b9736657c52c4d2a8b40) - Fix `open` with a `command` in a directory where the devenv shell hook activates. The command never ran, because the hook started `devenv shell` at the first prompt. `open` now asks `devenv hook-should-activate` and, when it would activate, runs the command as `devenv shell -- <shell> -c <command>` with `_DEVENV_HOOK_ACTIVATED` set to the directory.
+
 ## 0.4.0
 
 ## 0.3.0
