@@ -77,6 +77,12 @@ on this machine, since the session files are read from its disk.
 tab holds panes other than `block`, and names them, unless `force: true`, because closing the tab ends their programs.
 It always refuses when the tab holds pi's own pane, since that ends the session. `force` only goes with `tab: true`.
 
+**devenv.** In a directory where the devenv shell hook (`devenv hook`) would activate, a new shell starts `devenv shell`
+at its first prompt and a `command` would never run. `open` asks `devenv hook-should-activate` in the `cwd` first. When
+it would activate, `open` runs the command as `devenv shell -- <shell> -c <command>` and sets `_DEVENV_HOOK_ACTIVATED`
+to the `cwd`, so the hook skips it. A plain shell is left to the hook. A missing `devenv`, a failure or a timeout
+count as no.
+
 A pane opened from a pi with `PI_CODING_AGENT_DIR` set gets the same value, so an agent started there uses the same pi
 configuration.
 

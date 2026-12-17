@@ -33,6 +33,7 @@ import {
 } from "~/configuration/errors";
 import { SETTLED_STATES } from "~/configuration/settings";
 import { RexCommandLine } from "~/services/command-line";
+import { DevenvHook } from "~/services/devenv-hook";
 import { Terminals } from "~/services/terminals";
 import { environmentFrom } from "~/utilities/environment";
 
@@ -138,6 +139,54 @@ const open: TerminalRequest = {
 	placement: "tab",
 	focus: false,
 };
+
+describe("Terminals open with the devenv hook", () => {
+	const activating = (asked: string[]) =>
+		DevenvHook.of({ activates: (directory) => Effect.sync(() => void asked.push(directory)).pipe(Effect.as(true)) });
+
+	it.effect("wraps a command when the hook activates in the directory", () =>
+		Effect.gen(function* () {
+			const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
+			const asked: string[] = [];
+			const commandLine = fakeCommandLine(calls);
+			const terminals = yield* Terminals.make(commandLine, environment, undefined, undefined, activating(asked));
+
+			yield* terminals.run({ ...open, program: { kind: "Command", command: "echo hi" } });
+
+			const [run = []] = yield* Ref.get(calls);
+
+			assert.deepStrictEqual(asked, ["/repo"]);
+			assert.includeMembers([...run], ["_DEVENV_HOOK_ACTIVATED=/repo"]);
+			assert.deepStrictEqual(run.slice(-6), ["devenv", "shell", "--", "/bin/zsh", "-c", "echo hi"]);
+		}));
+
+	it.effect("does not ask for a plain shell and leaves its arguments alone", () =>
+		Effect.gen(function* () {
+			const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
+			const asked: string[] = [];
+			const commandLine = fakeCommandLine(calls);
+			const terminals = yield* Terminals.make(commandLine, environment, undefined, undefined, activating(asked));
+
+			yield* terminals.run(open);
+
+			const [run = []] = yield* Ref.get(calls);
+
+			assert.deepStrictEqual(asked, []);
+			assert.notInclude([...run], "devenv");
+		}));
+
+	it.effect("leaves a command alone when the hook does not activate", () =>
+		Effect.gen(function* () {
+			const calls = yield* Ref.make<readonly (readonly string[])[]>([]);
+			const terminals = yield* Terminals.make(fakeCommandLine(calls), environment);
+
+			yield* terminals.run({ ...open, program: { kind: "Command", command: "echo hi" } });
+
+			const [run = []] = yield* Ref.get(calls);
+
+			assert.deepStrictEqual(run.slice(-5), ["--keep-open", "--", "/bin/zsh", "-c", "echo hi"]);
+		}));
+});
 
 describe("Terminals", () => {
 	it.effect("tracks an opened terminal by label for send and close", () =>
