@@ -1,7 +1,7 @@
 {
 	"name": "@ceo.paludetto/pi-settings",
 	"type": "module",
-	"version": "0.4.1",
+	"version": "0.5.0",
 	"description": "Effect Schema backed settings loader for pi plugins and skills",
 	"author": {
 		"name": "Carlos Paludetto",
