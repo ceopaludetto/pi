@@ -1,10 +1,8 @@
-import type { Action, Pane } from "~/utilities/types";
+import type { Action, Pane, Targeted } from "~/utilities/types";
 
 import * as Data from "effect/Data";
 
 import { COMMAND_TIMEOUT_MILLISECONDS } from "./settings";
-
-type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close" | "reply";
 
 function describePanes(panes: readonly Pane[]): string {
 	return panes.length === 0 ? "none" : panes.map((pane) => `${pane.label || "(no label)"} ${pane.block}`).join(", ");

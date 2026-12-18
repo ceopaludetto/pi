@@ -1,7 +1,6 @@
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
-	ExtensionContext,
 	ExtensionToolContext,
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -30,7 +29,6 @@ const STARTUP_FILES = [
 
 function fakeStarted(): Started<typeof specification> {
 	return {
-		event: vi.fn(),
 		command: vi.fn(async () => {}),
 		tool: vi.fn(async () => ({ content: [], details: undefined })),
 		dispose: vi.fn(async () => {}),
@@ -42,7 +40,7 @@ function fakeHost() {
 	const registerCommand = vi.fn();
 	const on = vi.fn();
 
-	const host = fake<Host<ExtensionContext>>({ on, registerTool, registerCommand });
+	const host = fake<Host>({ on, registerTool, registerCommand });
 
 	return { host, registerTool, registerCommand, on };
 }

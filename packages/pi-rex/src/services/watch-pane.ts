@@ -1,4 +1,4 @@
-import type { AgentState, NonEmpty } from "~/utilities/types";
+import type { AgentState, NonEmpty, WatchOptions } from "~/utilities/types";
 
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -12,13 +12,6 @@ import {
 	WATCH_START_TIMEOUT_MILLISECONDS,
 } from "~/configuration/settings";
 import { joinTextContent } from "~/utilities/content";
-
-export type WatchOptions = {
-	/** The screen lines the report will keep; the watch reads at least this many. */
-	readonly lines: number;
-	/** The total time to watch, from the first call, before the pane is reported as still running. */
-	readonly timeoutMilliseconds: number;
-};
 
 /**
  * How a watch ended. A settled agent's `reply` is its last message from its session; without it, `screen` is the

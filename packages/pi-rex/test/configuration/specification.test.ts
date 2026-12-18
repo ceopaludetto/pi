@@ -6,7 +6,6 @@ describe("specification", () => {
 	it("declares one tool, rex, and the /background command", () => {
 		assert.deepStrictEqual(Object.keys(specification.tools), ["rex"]);
 		assert.deepStrictEqual(Object.keys(specification.commands), ["background"]);
-		assert.deepStrictEqual(specification.events, {});
 	});
 
 	it("tells the model about watch: prefer it for supervising, and do not poll what it watches", () => {
