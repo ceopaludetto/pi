@@ -19,6 +19,12 @@ describe("describeBackground", () => {
 
 		assert.strictEqual(describeBackground(entries, 65_000), "A1 1m05s · A2 35s · sleep ci 1m00s, wakes in 4m00s");
 	});
+
+	it("rounds the time left up, so a sleep that just started shows its whole length", () => {
+		const sleep = { kind: "Sleep", name: "ci", startedAt: 0, endsAt: 60_000 } as const;
+
+		assert.strictEqual(describeBackground([sleep], 1), "sleep ci 0s, wakes in 1m00s");
+	});
 });
 
 describe("describeStatus", () => {

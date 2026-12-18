@@ -129,7 +129,8 @@ describe("program: sleep and /background", () => {
 
 		await started.command("background", "", fake<ExtensionCommandContext>({ hasUI: true, ui: { select, notify } }));
 
-		assert.match(select.mock.calls[0]?.[1][0] ?? "", /^sleep ci \d+s, wakes in 1m00s$/);
+		// The program runs on the real clock, so a slow machine may already have used a second of the sleep.
+		assert.match(select.mock.calls[0]?.[1][0] ?? "", /^sleep ci \d+s, wakes in (?:1m00s|59s)$/);
 		assert.deepStrictEqual(select.mock.calls[1]?.[1], ["Stop"]);
 
 		await started.command("background", "", fake<ExtensionCommandContext>({ hasUI: true, ui: { select, notify } }));

@@ -24,7 +24,10 @@ export function describeBackgroundEntry(entry: BackgroundEntry, now: number): st
 	if (entry.kind === "Pane")
 		return `${entry.name} ${elapsed}`;
 
-	return `sleep ${entry.name} ${elapsed}, wakes in ${formatDuration(Math.max(0, entry.endsAt - now))}`;
+	// Rounded up, so a sleep that just started shows its whole length.
+	const left = Math.ceil(Math.max(0, entry.endsAt - now) / 1000) * 1000;
+
+	return `sleep ${entry.name} ${elapsed}, wakes in ${formatDuration(left)}`;
 }
 
 /** Every entry, joined with ` · `. */
