@@ -25,10 +25,8 @@ Cursor-only features such as Automations, Bugbot and cloud agents are skipped wi
 
 ## Install
 
-The package is private. Install it from a checkout:
-
 ```sh
-pi install ./packages/pi-pstack
+pi install npm:@ceo.paludetto/pi-pstack
 ```
 
 Subagents need pi to run in a Rex terminal with `@ceo.paludetto/pi-rex` installed, and questions need an `ask_user_question` tool. Without Rex, the adapter runs subagents one at a time with `pi -p`.
