@@ -3,7 +3,6 @@ import { defineSpecification } from "~/utilities/manifest";
 
 export const specification = defineSpecification({
 	name: "rex",
-	events: {},
 	commands: {
 		background: {
 			description: "List watched Rex panes, or stop watching with /background cancel <block|all>",

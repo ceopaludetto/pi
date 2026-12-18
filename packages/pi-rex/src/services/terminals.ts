@@ -14,6 +14,7 @@ import type {
 	ProcessInformation,
 	Registry,
 	Settle,
+	Targeted,
 	TerminalEnvironment,
 	TerminalRequest,
 	Turn,
@@ -122,8 +123,6 @@ export type TerminalError
 		| SessionUnreadable
 		| NoReplyYet;
 
-type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close" | "reply";
-
 /** Timing for waits; tests shorten it. */
 export type Timing = {
 	/** Between two polls of a waited-on terminal. */
@@ -203,6 +202,15 @@ function describePlacement(request: Extract<TerminalRequest, { kind: "Open" }>):
 const NO_WINDOW = "rex run printed no window id.";
 
 const isNotFound = (error: RexFailed): boolean => error.code === NOT_FOUND_EXIT_CODE;
+
+/** A probe that ends the wait as Closed when the pane is gone. */
+function closedWhenGone<Found>(probe: Effect.Effect<Found, RexFailed | UnexpectedOutput>) {
+	return Effect.catchIf(
+		probe,
+		(error): error is RexFailed => error instanceof RexFailed && isNotFound(error),
+		() => Effect.succeed<WaitEnd>({ kind: "Closed" }),
+	);
+}
 
 /**
  * Runs requests against Rex and keeps the registry of terminals this session opened;
@@ -355,10 +363,7 @@ function makeTerminals(
 
 					return information.exit === undefined ? undefined : { kind: "Exited", exit: information.exit };
 				}),
-				Effect.catchIf(
-					(error): error is RexFailed => error instanceof RexFailed && isNotFound(error),
-					() => Effect.succeed<WaitEnd>({ kind: "Closed" }),
-				),
+				closedWhenGone,
 			);
 
 		const probeOutput = (target: Opened, pattern: RegExp, progress: Progress) =>
@@ -400,10 +405,7 @@ function makeTerminals(
 
 					return undefined;
 				}),
-				Effect.catchIf(
-					(error): error is RexFailed => error instanceof RexFailed && isNotFound(error),
-					() => Effect.succeed<WaitEnd>({ kind: "Closed" }),
-				),
+				closedWhenGone,
 			);
 
 		const probeCondition = (

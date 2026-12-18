@@ -1,13 +1,11 @@
-import type { EventMap, Program, Specification, SpecificationEvent, Started } from "./manifest";
+import type { Program, Specification, Started } from "./manifest";
 /**
  * The Effect half of an extension, loaded with `import()` by ./manifest.ts.
  * One `ManagedRuntime` per extension holds its layer; every Pi callback runs
  * as an Effect with the call's context provided as a service.
  *
  * Failure policy, per callback kind:
- * - events fail open: the cause is shown with `ui.notify` and the handler
- *   returns nothing, so a broken extension never blocks a tool call or a turn.
- * - commands report the same way; there is no caller to return to.
+ * - commands show the cause with `ui.notify`; there is no caller to return to.
  * - tools reject with the pretty cause, which Pi turns into an error result,
  *   and on parameters their schema rejects (Pi checks them first, so this is a defect).
  * Interruption (Pi's abort signal, or shutdown) is silent.
@@ -33,9 +31,6 @@ import { Value } from "typebox/value";
 /** The extension's handle on Pi: register entries, send messages, read session state. */
 export class PiApi extends Context.Service<PiApi, ExtensionAPI>()("pi-effect/PiApi") {}
 
-/** The context of the event being handled. */
-export class PiContext extends Context.Service<PiContext, ExtensionContext>()("pi-effect/PiContext") {}
-
 /** The context of the command being run. */
 export class PiCommandContext
 	extends Context.Service<PiCommandContext, ExtensionCommandContext>()("pi-effect/PiCommandContext") {}
@@ -49,11 +44,6 @@ export class PiToolContext extends Context.Service<PiToolContext, ExtensionToolC
  * is the boundary where every failure is reported (see the module comment).
  */
 export type Handlers<Spec extends Specification, Requirements> = {
-	readonly events: {
-		readonly [Name in SpecificationEvent<Spec>]: (
-			event: EventMap[Name]["event"],
-		) => Effect.Effect<EventMap[Name]["result"] | void, unknown, Requirements | PiApi | PiContext>
-	};
 	readonly commands: {
 		readonly [Name in keyof Spec["commands"]]: (
 			argumentsText: string,
@@ -87,19 +77,6 @@ export function defineProgram<Spec extends Specification, Requirements, LayerErr
 			const runtime = ManagedRuntime.make(Layer.provideMerge(layer, Layer.succeed(PiApi, pi)));
 
 			return {
-				event: async (name, payload, context) => {
-					const exit = await runtime.runPromiseExit(
-						Effect.provideService(handlers.events[name](payload), PiContext, context),
-						{ signal: context.signal },
-					);
-
-					if (Exit.isSuccess(exit))
-						return exit.value;
-
-					report(context, `${specification.name}: ${name}`, exit.cause);
-
-					return undefined;
-				},
 				command: async (name, argumentsText, context) => {
 					const exit = await runtime.runPromiseExit(
 						Effect.provideService(handlers.commands[name](argumentsText), PiCommandContext, context),

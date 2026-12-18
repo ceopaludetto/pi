@@ -82,30 +82,24 @@ const find = Effect.fn("rex.session-files.find")(function* (plan: SearchPlan) {
 		);
 	}
 
+	const places = [
+		...plan.directories.map((directory) => ({ name: directory, matches: matchesIn(directory, identifier) })),
+		...(plan.root === undefined ? [] : [{ name: `${plan.root}/*`, matches: matchesUnder(plan.root, identifier) }]),
+	];
+
 	const searched: string[] = [];
 
-	for (const directory of plan.directories) {
-		searched.push(directory);
+	for (const place of places) {
+		searched.push(place.name);
 
-		const matches = yield* matchesIn(directory, identifier);
+		const matches = yield* place.matches;
+		const [match, ...others] = matches;
 
-		if (matches.length === 1 && matches[0] !== undefined)
-			return matches[0];
-
-		if (matches.length > 1)
+		if (others.length > 0)
 			return yield* new SessionNotFound({ session: identifier, searched, matches });
-	}
 
-	if (plan.root !== undefined) {
-		searched.push(`${plan.root}/*`);
-
-		const matches = yield* matchesUnder(plan.root, identifier);
-
-		if (matches.length === 1 && matches[0] !== undefined)
-			return matches[0];
-
-		if (matches.length > 1)
-			return yield* new SessionNotFound({ session: identifier, searched, matches });
+		if (match !== undefined)
+			return match;
 	}
 
 	return yield* new SessionNotFound({ session: identifier, searched, matches: [] });

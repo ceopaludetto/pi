@@ -8,6 +8,9 @@ export type AgentState = (typeof AGENT_STATES)[number];
 
 export type NonEmpty<Item> = readonly [Item, ...Item[]];
 
+/** The actions that name a pane, as errors about the pane name them. */
+export type Targeted = "open" | "move" | "read" | "send" | "wait" | "status" | "rename" | "focus" | "close" | "reply";
+
 /** What ends a `wait`. */
 export type Condition
 	= | { readonly kind: "Exit" }
@@ -52,7 +55,9 @@ export type OpenRequest = {
 
 /** What a watch reports and for how long it runs. */
 export type WatchOptions = {
+	/** The screen lines the report will keep; the watch reads at least this many. */
 	readonly lines: number;
+	/** The total time to watch, from the first call, before the pane is reported as still running. */
 	readonly timeoutMilliseconds: number;
 };
 

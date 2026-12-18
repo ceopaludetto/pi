@@ -1,4 +1,3 @@
-import type { Reply } from "~/services/terminals";
 import type { PiApi } from "~/utilities/define-program";
 
 import * as Clock from "effect/Clock";
@@ -8,13 +7,10 @@ import * as Layer from "effect/Layer";
 import { specification } from "~/configuration/specification";
 import { Terminals } from "~/services/terminals";
 import { Watcher } from "~/services/watcher";
+import { joinTextContent } from "~/utilities/content";
 import { defineProgram, PiCommandContext, PiToolContext } from "~/utilities/define-program";
 import { describeWatches } from "~/utilities/descriptions";
 import { parseRequest } from "~/utilities/request";
-
-function textOf(reply: Reply): string {
-	return reply.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
-}
 
 const NO_WATCHES = "No background watches";
 
@@ -24,7 +20,6 @@ const layer: Layer.Layer<Terminals | Watcher, never, PiApi> = Layer.provideMerge
 // The manifest loads the program through its default export.
 // ast-grep-ignore: no-default-exports-typescript
 export default defineProgram<typeof specification, Terminals | Watcher, never>(specification, layer, {
-	events: {},
 	commands: {
 		background: (argumentsText) =>
 			Effect.gen(function* () {
@@ -64,7 +59,9 @@ export default defineProgram<typeof specification, Terminals | Watcher, never>(s
 					watcher.start({ kind: "Watch", targets: [request.label], ...watch }, context));
 
 				return {
-					content: [{ type: "text" as const, text: `${textOf(reply)} ${textOf(watching)}` }],
+					content: [
+						{ type: "text" as const, text: `${joinTextContent(reply.content)} ${joinTextContent(watching.content)}` },
+					],
 					details: { ...reply.details, watching: true },
 				};
 			}),
