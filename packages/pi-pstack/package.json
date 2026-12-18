@@ -1,7 +1,7 @@
 {
 	"name": "@ceo.paludetto/pi-pstack",
 	"type": "module",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"description": "Cursor's pstack skills for pi, with an adapter that maps Cursor's tools to Rex panes",
 	"author": {
 		"name": "Carlos Paludetto",
