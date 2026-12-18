@@ -621,6 +621,43 @@ describe("wait", () => {
 		}));
 });
 
+describe("wait for a state or the program's end, as a watch does", () => {
+	const watchWait = (states: readonly ["working"] | readonly ["done"]): TerminalRequest => ({
+		kind: "Wait",
+		target: "agent",
+		condition: { kind: "StateOrExit", states },
+		timeoutMilliseconds: 1000,
+	});
+
+	it.live("returns when the agent reaches the state", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ status: [statusJson("idle", 1), statusJson("done", 2)] });
+			const result = yield* run(watchWait(["done"]));
+
+			assert.include(textOf(result), "is pi done");
+			assert.strictEqual(result.details.end, "Reached");
+		}));
+
+	it.live("returns when the program exits first, with its exit code in the details", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({
+				process: [`{"last_exit":null}`, `{"last_exit":{"exit_code":1,"error":"exit status 1"}}`],
+			});
+
+			const result = yield* run(watchWait(["working"]));
+
+			assert.include(textOf(result), `"agent" exited 1 (exit status 1).`);
+			assert.deepInclude(result.details, { end: "Exited", exit: 1 });
+		}));
+
+	it.live("treats a pane that closed as ended", () =>
+		Effect.gen(function* () {
+			const { run } = yield* setupScripted({ process: [MISSING] });
+
+			assert.strictEqual((yield* run(watchWait(["done"]))).details.end, "Closed");
+		}));
+});
+
 function portsJson(status: string, ports: readonly number[]) {
 	return JSON.stringify({ status, ports: ports.map((port) => ({ port, address: "::", protocol: "tcp", pid: 7 })) });
 }

@@ -1,19 +1,23 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+	describeBackground,
 	describeCondition,
 	describeLastReply,
 	describeListeners,
 	describeStatus,
 	describeTab,
-	describeWatches,
 } from "~/utilities/descriptions";
 
-describe("describeWatches", () => {
-	it("lists each block with its elapsed time, separated by a dot", () => {
-		const watches = [{ block: "A1", startedAt: 0 }, { block: "A2", startedAt: 30_000 }];
+describe("describeBackground", () => {
+	it("lists each pane with its elapsed time, and each sleep with the time left, separated by a dot", () => {
+		const entries = [
+			{ kind: "Pane", name: "A1", startedAt: 0 },
+			{ kind: "Pane", name: "A2", startedAt: 30_000 },
+			{ kind: "Sleep", name: "ci", startedAt: 5000, endsAt: 305_000 },
+		] as const;
 
-		assert.strictEqual(describeWatches(watches, 65_000), "A1 1m05s · A2 35s");
+		assert.strictEqual(describeBackground(entries, 65_000), "A1 1m05s · A2 35s · sleep ci 1m00s, wakes in 4m00s");
 	});
 });
 
@@ -95,6 +99,11 @@ describe("describeCondition and describeListeners", () => {
 		assert.strictEqual(describeCondition({ kind: "Port", port: "any" }), "listening on any TCP port");
 		assert.strictEqual(describeCondition({ kind: "Port", port: 80 }), "listening on TCP port 80");
 		assert.strictEqual(describeCondition({ kind: "State", states: ["done", "error"] }), "state done or error");
+
+		assert.strictEqual(
+			describeCondition({ kind: "StateOrExit", states: ["working"] }),
+			"state working, or its program exiting",
+		);
 	});
 
 	it("lists the listeners, or none", () => {

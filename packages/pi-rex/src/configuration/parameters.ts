@@ -35,10 +35,12 @@ export const rexParameters = Type.Object({
 				"of the Pi agent in a pane, in full, read from its session instead of the screen. list: every pane in ",
 				"this session with its tab and state. rename: relabel a terminal (label) or the tab that holds it (tab). ",
 				"focus: show a pane to the user. close: close it (or its whole tab, with tab: true). move: move a pane ",
-				"next to another pane, in the same tab or another one. watch: return at once and report the pane's agent ",
-				"later, when it is done, blocked, ",
-				"errored or stalled, as a rex-watch message with its last reply (its last screen lines when it has no ",
-				"reply to read, and for a pane that is stalled or still running).",
+				"next to another pane, in the same tab or another one. watch: return at once and report the pane later, ",
+				"in a message: when its agent is done, blocked, errored or stalled, with the agent's last reply (its last ",
+				"screen lines when it has no reply to read, and for a pane that is stalled or still running), or when ",
+				"its program ends (a command such as gh pr watch or a test run), with the exit code and the last screen ",
+				"lines. sleep: return at once and send a message after timeout seconds, without holding the turn; ",
+				"use it instead of sleep in bash.",
 			].join(""),
 	}),
 	command: Type.Optional(Type.String({
@@ -56,7 +58,10 @@ export const rexParameters = Type.Object({
 		minLength: 1,
 		maxLength: 60,
 		description:
-			"open, rename: the pane name, unique among the terminals you opened; later calls can pass it as `block`.",
+			[
+				"open, rename: the pane name, unique among the terminals you opened; later calls can pass it as `block`. ",
+				"sleep: the name of the sleep, for /background.",
+			].join(""),
 	})),
 	placement: Type.Optional(stringEnumeration(REX_PLACEMENTS, {
 		description:
@@ -122,12 +127,15 @@ export const rexParameters = Type.Object({
 		minItems: 1,
 		description: [
 			"watch: several panes, each watched on its own, instead of block (give one of them). Each result ",
-			"arrives as its own rex-watch message.",
+			"arrives as its own message.",
 		].join(""),
 	})),
 	text: Type.Optional(Type.String({
 		minLength: 1,
-		description: "send: text typed as-is; add keys: [\"enter\"] to submit it.",
+		description: [
+			"send: text typed as-is; add keys: [\"enter\"] to submit it. sleep: what to do on waking, repeated in the ",
+			"message.",
+		].join(""),
 	})),
 	keys: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
 		minItems: 1,
@@ -187,7 +195,7 @@ export const rexParameters = Type.Object({
 		description: [
 			"wait, send with wait: seconds to wait before giving up; nothing is stopped then. Default 600. watch, ",
 			"open with watch: the total seconds to watch, before the pane is reported as still running. ",
-			"Default 3000.",
+			"Default 3000. sleep: the seconds to sleep (required).",
 		].join(""),
 	})),
 });

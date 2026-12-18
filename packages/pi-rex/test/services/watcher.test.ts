@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Reply } from "~/services/terminals";
-import type { TerminalRequest, WatchRequest } from "~/utilities/types";
+import type { AgentStatus, TerminalRequest, WatchRequest } from "~/utilities/types";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -10,7 +10,7 @@ import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
 
 import { fake } from "../support/fake";
-import { NoReplyYet, NoSuchPane, RexFailed } from "~/configuration/errors";
+import { NoReplyYet, NoSuchPane, WaitTimedOut } from "~/configuration/errors";
 import { Terminals } from "~/services/terminals";
 import { Watcher } from "~/services/watcher";
 import { PiApi } from "~/utilities/define-program";
@@ -19,7 +19,9 @@ const textReply = (text: string): Reply => ({ content: [{ type: "text", text }],
 
 const textOf = (reply: Reply) => reply.content.map((block) => ("text" in block ? block.text : "")).join("");
 
-type Message = { content: string; details: Record<string, string> };
+type Message = { customType: string; content: string; details: Record<string, string> };
+
+const doneStatus: AgentStatus = { state: "done", updatedAt: 0, app: "pi", message: undefined, waitingFor: undefined };
 
 /** A watch forked in the layer's scope runs as soon as the test yields. */
 const settle = Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, { discard: true });
@@ -33,7 +35,7 @@ function watchOf(target: string, lines = 18): WatchRequest {
 	};
 }
 
-const timedOut = new RexFailed({ commandArguments: ["wait"], code: -1, standardError: "", killed: true });
+const timedOut = new WaitTimedOut({ action: "wait", label: "agent", awaited: "state done", seconds: 600, last: "" });
 
 const noReply = new NoReplyYet({ label: "agent", file: "/sessions/one.jsonl" });
 
@@ -56,11 +58,9 @@ function lastReplyOf(body: string | undefined) {
 /** A pane whose agent has finished and left no reply to read: waits time out at once, the status says done. */
 const settledTerminals = Terminals.of({
 	lastReply: lastReplyOf(undefined),
+	status: () => Effect.succeed(doneStatus),
 	run: (request: TerminalRequest) => {
 		switch (request.kind) {
-			case "Status":
-				return Effect.succeed(textReply(`"agent" (block:new): pi done; running pi.`));
-
 			case "Read":
 				return Effect.succeed(textReply("─────\nfinal answer\n\n"));
 
@@ -77,14 +77,25 @@ const repliedTerminals = Terminals.of({
 });
 
 /** A pane that never settles: every call waits for ever. */
-const hangingTerminals = Terminals.of({ run: () => Effect.never, lastReply: () => Effect.never });
+const hangingTerminals = Terminals.of({
+	run: () => Effect.never,
+	status: () => Effect.never,
+	lastReply: () => Effect.never,
+});
 
 const unreachableTerminals = Terminals.of({
 	lastReply: lastReplyOf(undefined),
+	status: () => Effect.fail(new NoSuchPane({ action: "status", target: "ghost", panes: [] })),
+	run: () => Effect.fail(timedOut),
+});
+
+/** A pane whose command exits 1 while the watch waits for it to start. */
+const exitedTerminals = Terminals.of({
+	...settledTerminals,
 	run: (request: TerminalRequest) =>
-		request.kind === "Status"
-			? Effect.fail(new NoSuchPane({ action: "status", target: "ghost", panes: [] }))
-			: Effect.fail(timedOut),
+		request.kind === "Wait"
+			? Effect.succeed({ content: [], details: { end: "Exited", exit: 1 } })
+			: settledTerminals.run(request),
 });
 
 function fakeContext() {
@@ -154,7 +165,7 @@ describe("Watcher with several panes", () => {
 			const result = yield* watcher.start({ ...watchOf("a"), targets: ["a", "b", "b"] }, context);
 
 			assert.strictEqual(textOf(result), "Watching b. Already watching a.");
-			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.block), ["a", "b"]);
+			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.name), ["a", "b"]);
 		}));
 });
 
@@ -183,6 +194,20 @@ describe("Watcher", () => {
 
 			assert.deepStrictEqual(messages()[0]?.[0].details, { block: "agent", status: "done" });
 			assert.deepStrictEqual(yield* watcher.list, []);
+		}));
+
+	it.effect("reports a command that ends with its exit code and last screen lines, under the rex type", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(exitedTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.start(watchOf("checks", 5), context);
+			yield* settle;
+
+			assert.strictEqual(messages()[0]?.[0].customType, "rex");
+			assert.isTrue(messages()[0]?.[0].content.startsWith("Rex pane \"checks\" is finished (exit 1) after "));
+			assert.isTrue(messages()[0]?.[0].content.endsWith(":\n\nfinal answer"));
+			assert.deepStrictEqual(messages()[0]?.[0].details, { block: "checks", status: "finished (exit 1)" });
 		}));
 
 	it.effect("reports the reply of the agent, not its screen, when there is one", () =>
@@ -267,7 +292,7 @@ describe("Watcher", () => {
 			yield* watcher.start(watchOf("second"), context);
 			yield* watcher.cancel("first");
 
-			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.block), ["second"]);
+			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.name), ["second"]);
 
 			yield* watcher.cancel("all");
 
@@ -295,5 +320,70 @@ describe("Watcher", () => {
 			yield* TestClock.adjust(3_000_000);
 
 			assert.strictEqual(sendMessage.mock.calls.length, 0);
+		}));
+});
+
+describe("Watcher sleep", () => {
+	const sleepOf = (label: string | undefined, note?: string) =>
+		({ kind: "Sleep", label, milliseconds: 300_000, note }) as const;
+
+	it.effect("returns at once and wakes the agent with the note when the time is up", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(hangingTerminals);
+			const { context, statuses } = fakeContext();
+			const result = yield* watcher.sleep(sleepOf("ci", "Check the pull request checks."), context);
+
+			assert.include(textOf(result), "Sleeping as \"ci\" for 5m00s");
+			assert.deepStrictEqual(result.details, { sleep: "ci", started: true });
+			assert.strictEqual(statuses.at(-1), "●(1/1)");
+			assert.deepStrictEqual((yield* watcher.list).map((watch) => [watch.kind, watch.name]), [["Sleep", "ci"]]);
+
+			yield* TestClock.adjust(299_000);
+
+			assert.strictEqual(messages().length, 0);
+
+			yield* TestClock.adjust(1000);
+			yield* settle;
+
+			assert.strictEqual(messages().length, 1);
+			assert.deepStrictEqual(messages()[0]?.[1], { deliverAs: "followUp", triggerTurn: true });
+			assert.strictEqual(messages()[0]?.[0].customType, "rex");
+			assert.strictEqual(
+				messages()[0]?.[0].content,
+				"Rex sleep \"ci\" is over after 5m00s.\n\nCheck the pull request checks.",
+			);
+
+			assert.deepStrictEqual(yield* watcher.list, []);
+		}));
+
+	it.effect("numbers sleeps without a label, and does not start one twice", () =>
+		Effect.gen(function* () {
+			const { watcher } = yield* setup(hangingTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.sleep(sleepOf(undefined), context);
+			yield* watcher.sleep(sleepOf(undefined), context);
+
+			const again = yield* watcher.sleep(sleepOf("sleep-1"), context);
+
+			assert.strictEqual(textOf(again), "Already sleeping as \"sleep-1\".");
+			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.name), ["sleep-1", "sleep-2"]);
+		}));
+
+	it.effect("sends nothing for a sleep that was cancelled, and leaves a pane of the same name watched", () =>
+		Effect.gen(function* () {
+			const { watcher, messages } = yield* setup(hangingTerminals);
+			const { context } = fakeContext();
+
+			yield* watcher.start(watchOf("ci"), context);
+			yield* watcher.sleep(sleepOf("ci"), context);
+			yield* watcher.cancel("ci", "Sleep");
+
+			assert.deepStrictEqual((yield* watcher.list).map((watch) => watch.kind), ["Pane"]);
+
+			yield* TestClock.adjust(300_000);
+			yield* settle;
+
+			assert.strictEqual(messages().length, 0);
 		}));
 });

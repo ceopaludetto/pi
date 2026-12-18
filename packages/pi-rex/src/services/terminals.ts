@@ -388,6 +388,20 @@ function makeTerminals(
 				return status !== undefined && states.includes(status.state) ? { kind: "Reached", status } : undefined;
 			});
 
+		const probeStateOrExit = (target: Opened, states: readonly string[], progress: Progress) =>
+			closedWhenGone(
+				Effect.all([statusOfBlock(target.block), processOfBlock(target.block)]).pipe(
+					Effect.map(([status, information]): WaitEnd | undefined => {
+						progress.last = describeStatus(status);
+
+						if (information.exit !== undefined)
+							return { kind: "Exited", exit: information.exit };
+
+						return status !== undefined && states.includes(status.state) ? { kind: "Reached", status } : undefined;
+					}),
+				),
+			);
+
 		const probePort = (target: Opened, port: number | "any", progress: Progress) =>
 			Effect.all([portsOfBlock(target.block), processOfBlock(target.block)]).pipe(
 				Effect.map(([ports, information]): WaitEnd | undefined => {
@@ -425,6 +439,9 @@ function makeTerminals(
 
 				case "Port":
 					return probePort(target, condition.port, progress);
+
+				case "StateOrExit":
+					return probeStateOrExit(target, condition.states, progress);
 
 				default:
 					return absurd(condition);
@@ -747,8 +764,9 @@ function makeTerminals(
 					}
 
 					const text = yield* tail(target.block);
+					const exit = end.kind === "Exited" || end.kind === "ExitedFirst" ? end.exit.code : undefined;
 
-					return reply(`${head} Last ${TAIL_LINES} lines:\n${text}`, { ...target, end: end.kind });
+					return reply(`${head} Last ${TAIL_LINES} lines:\n${text}`, defined({ ...target, end: end.kind, exit }));
 				}
 
 				case "Status": {
@@ -901,12 +919,16 @@ function makeTerminals(
 			}
 		});
 
-		return Terminals.of({ run, lastReply: lastReplyOfPane });
+		const status = (target: string) => Effect.flatMap(resolve("status", target), (pane) => statusOfBlock(pane.block));
+
+		return Terminals.of({ run, status, lastReply: lastReplyOfPane });
 	});
 }
 
 export class Terminals extends Context.Service<Terminals, {
 	readonly run: (request: TerminalRequest) => Effect.Effect<Reply, TerminalError>;
+	/** The status the program in a pane last reported, undefined when it reported none. */
+	readonly status: (target: string) => Effect.Effect<AgentStatus | undefined, TerminalError>;
 	/**
 	 * The last reply of the agent in a pane, as the `reply` action gives it, for callers that need the reply apart
 	 * from the words around it. Fails for Pi's own pane and for a pane that reported no Pi session.

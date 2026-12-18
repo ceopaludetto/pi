@@ -6,9 +6,30 @@ import { formatDuration } from "./duration";
 import { cutReplyNote, lastLines } from "./output";
 import { DEFAULT_TAB_LABEL_PATTERN } from "~/configuration/settings";
 
-/** `<block> <elapsed> · <block> <elapsed>`, one entry per watch. */
-export function describeWatches(watches: readonly { block: string; startedAt: number }[], now: number): string {
-	return watches.map((watch) => `${watch.block} ${formatDuration(now - watch.startedAt)}`).join(" · ");
+/** A watch or a sleep as `/background` lists it. */
+export type BackgroundEntry
+	= | { readonly kind: "Pane"; readonly name: string; readonly startedAt: number }
+		| {
+			readonly kind: "Sleep";
+			readonly name: string;
+			readonly startedAt: number;
+			/** Epoch milliseconds, by the Effect clock. */
+			readonly endsAt: number;
+		};
+
+/** `agent 12s` for a watched pane, `sleep ci 1m00s, wakes in 4m00s` for a sleep. */
+export function describeBackgroundEntry(entry: BackgroundEntry, now: number): string {
+	const elapsed = formatDuration(now - entry.startedAt);
+
+	if (entry.kind === "Pane")
+		return `${entry.name} ${elapsed}`;
+
+	return `sleep ${entry.name} ${elapsed}, wakes in ${formatDuration(Math.max(0, entry.endsAt - now))}`;
+}
+
+/** Every entry, joined with ` · `. */
+export function describeBackground(entries: readonly BackgroundEntry[], now: number): string {
+	return entries.map((entry) => describeBackgroundEntry(entry, now)).join(" · ");
 }
 
 /** How a condition reads in a reply or an error. */
@@ -25,6 +46,9 @@ export function describeCondition(condition: Condition): string {
 
 		case "Port":
 			return condition.port === "any" ? "listening on any TCP port" : `listening on TCP port ${condition.port}`;
+
+		case "StateOrExit":
+			return `state ${condition.states.join(" or ")}, or its program exiting`;
 
 		default:
 			return absurd(condition);

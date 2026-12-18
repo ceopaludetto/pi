@@ -16,7 +16,9 @@ export type Condition
 	= | { readonly kind: "Exit" }
 		| { readonly kind: "Output"; readonly pattern: RegExp }
 		| { readonly kind: "State"; readonly states: NonEmpty<AgentState> }
-		| { readonly kind: "Port"; readonly port: number | "any" };
+		| { readonly kind: "Port"; readonly port: number | "any" }
+		/** What a watch waits for: the agent reaching one of `states`, or the program in the pane ending. */
+		| { readonly kind: "StateOrExit"; readonly states: NonEmpty<AgentState> };
 
 /** `send` with `wait`: settle once the agent has started and reached one of `states`. */
 export type Settle = {
@@ -112,7 +114,17 @@ export type WatchRequest = {
 	readonly timeoutMilliseconds: number;
 };
 
-export type Request = TerminalRequest | WatchRequest;
+/** `sleep`: wake this agent with a message after `milliseconds`, without holding the turn. */
+export type SleepRequest = {
+	readonly kind: "Sleep";
+	/** The name of the timer; undefined lets the watcher number it. */
+	readonly label: string | undefined;
+	readonly milliseconds: number;
+	/** What the agent meant to do when it wakes, repeated in the message. */
+	readonly note: string | undefined;
+};
+
+export type Request = TerminalRequest | WatchRequest | SleepRequest;
 
 /** Where Pi keeps its sessions: the agent directory, and the session directory when one was set. */
 export type SessionStorage = {
