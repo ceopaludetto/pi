@@ -89,11 +89,11 @@ the wave), so the user can follow the work without asking. Use `rex({action: "re
 - Watch each subagent: with `watch: true` on `open` as above, or with `rex({action: "watch", block})` for a pane that
   is already open. `rex({action: "watch", blocks: [...]})` watches several panes at once, each with its own report. The
   call returns at once, and the footer shows the watched panes, so keep working. Each result arrives later as a
-  `rex-watch` message with the agent's last reply (what `reply` returns, so a final `DONE` or `BLOCKED` message arrives
+  `rex` message with the agent's last reply (what `reply` returns, so a final `DONE` or `BLOCKED` message arrives
   whole), when the pane's agent is `done`, `blocked` or `error`, or `stalled` with its last screen lines when its
   screen did not change during a whole wait round. If the reply cannot be read, the message says why and holds the
   screen lines instead. Do not poll watched panes with `wait` or
-  `read`. `/background` lists the watches and `/background cancel <block|all>` stops them.
+  `read`. `/background` lists the watches and sleeps, and `/background cancel <block|all>` stops them.
 - After answering or correcting a pane, watch it again.
 - A pane that reports `done` may be waiting for an answer. Read its last message with
   `rex({action: "reply", block})` before treating it as finished; `list` shows the tab of each pane.
@@ -106,14 +106,28 @@ the wave), so the user can follow the work without asking. Use `rex({action: "re
   `rex({action: "reply", block})` for what an agent said last, such as its `DONE` or `BLOCKED` message, and read the
   pull request description with `gh pr view <n> --json body`. Use `read` only for what is on the screen now.
 
-## 7. Review and merge
+## 7. Wait without holding the turn
+
+Do not wait in bash. A `sleep`, a polling loop, `gh pr watch`, `gh pr checks --watch` or `gh run watch` in the bash
+tool holds your turn until it ends, and meanwhile you cannot handle reports from subagents or answer the user.
+
+- Run a command that waits in a pane and watch it, in one call:
+  `rex({action: "open", label, cwd, command: "gh run watch <id> --exit-status", watch: true})`. The call returns at
+  once. When the command ends, a `rex` message brings its exit code and last screen lines. A command that prints
+  nothing for a while is not reported as stalled.
+- When there is no command to watch, such as a rate limit or a deploy with no status to follow, use
+  `rex({action: "sleep", timeout: <seconds>, text: "<what to do then>"})` instead of `sleep`. It returns at once,
+  and a `rex` message with the text wakes you when the time is up.
+- Then keep working, or end the turn. Do not poll the pane or check the sleep yourself.
+
+## 8. Review and merge
 
 - Read the pull request description and skim the diff. Check that it stayed within its files and met the acceptance
   criteria.
 - Look for large deletions nobody asked for. A subagent that rewrites a whole file after a read that the tool cut at
   its size limit deletes the rest of the file, and the truncation notice may end up in the commit. Tell subagents to
   edit large files with targeted edits, and search the diff for the read tool's truncation notice.
-- Wait for CI with `gh pr checks <n> --watch`, check that the pull request is mergeable, and merge it with a method
+- Wait for CI by watching `gh pr checks <n> --watch` in a pane, as in section 7, check that the pull request is mergeable, and merge it with a method
   the repository allows (`gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`).
 - When a pull request conflicts, send the update instruction to the subagent's pane. It knows its own changes.
 - A pull request that pins a commit of another repository (a submodule, a lockfile entry) must point at the commit
@@ -124,7 +138,7 @@ the wave), so the user can follow the work without asking. Use `rex({action: "re
 - When a report reveals a design problem, such as a step that fails in the real flow, send the fix back before
   merging.
 
-## 8. Close
+## 9. Close
 
 - Close a pane only after its pull request is merged, with `rex({action: "close", block})`. A tab closes with its last
   pane. To close a whole tab at once, use `rex({action: "close", block, tab: true})` with any pane of it: the tool

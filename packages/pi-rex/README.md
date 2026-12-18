@@ -2,7 +2,8 @@
 
 Tools for pi to work in [Rex](https://www.superlogical.com/rex), the terminal pi runs in. pi can open tabs and panes the
 user can see, start another agent in one, wait for it, and read, type into, rename, focus or close any pane in the
-session. It can also watch a pane in the background and report it when its agent stops.
+session. It can also watch a pane in the background and report it when its agent stops or its command ends, and sleep
+without holding the turn.
 
 The package is a port of the `rex` tool of [`@gwynnnplaine/pi-rex`](https://github.com/gwynnnplaine/pi-rex) by Vladyslav
 Hrabovyi (MIT), with the background watch of a local `rex-watch` extension added as the `watch` action. Like the
@@ -39,7 +40,8 @@ One tool, one `action` per call.
 | `focus`  | As named.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `close`  | Close a pane. With `tab: true`, close the tab that holds it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `move`   | Move a pane next to another one, in the same tab or another: `block`, `anchor`, `placement` (`right`, the default, or `below`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `watch`  | Return at once and report the pane's agent later, as a `rex-watch` message with its last reply (its last `lines` of screen when there is none to read). `block` or `blocks` (several panes, one watch each). See below.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `watch`  | Return at once and report the pane later, as a `rex` message: the agent's last reply (its last `lines` of screen when there is none to read), or the exit code and screen of a command that ended. `block` or `blocks` (several panes, one watch each). See below.                                                                                                                                                                                                                                                                                                                                                                          |
+| `sleep`  | Return at once and send a `rex` message after `timeout` seconds (required), with `text` as a note. `label` names the sleep for `/background`. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 A `block` target is a label, a full block id, or an id ending (as `rex` itself accepts). `send`, `reply`, `rename` and
 `close` reach every pane but pi's own.
@@ -98,21 +100,35 @@ configuration.
 `watch` takes `block` (a label or block id) or `blocks` (several of them, one watch, report and footer entry each; give one
 of the two), `lines` (screen lines to report when there is no reply to read, default 18) and `timeout` (total seconds
 to watch, default 3000, at most 14400), and returns at once. It waits for the agent in the pane to start working, then
-to be done, blocked or errored, and sends its last reply, as `reply` reads it, as a `rex-watch` follow-up message that
+to be done, blocked or errored, and sends its last reply, as `reply` reads it, as a `rex` follow-up message that
 starts a turn. When the reply cannot be read, the report holds the last screen lines instead, under a line that says
 why. `lines` only sets those. A pane whose screen does not change across a whole round of ten minutes is reported as
 `stalled`, and one still working when the time is up as `still running`, both with their screen lines; one that cannot be read as `unreachable`. Call it once per pane, and do not
 poll a watched pane: each result arrives as a message.
 
+A watch also ends when the program of the pane ends. A pane opened with a `command` that exits, such as
+`gh pr checks <n> --watch`, `gh run watch <id> --exit-status` or a test run, is reported as `finished (exit <code>)`
+with its last screen lines, and a pane that was closed as `closed`. A pane whose program reports no agent state is
+never called `stalled`, because a command that prints nothing for ten minutes is not stuck. Open the command with
+`watch: true` to run it and watch it in one call.
+
+`sleep` is for waits with nothing to watch. It returns at once, and after `timeout` seconds it sends the follow-up
+message `Rex sleep "<label>" is over after <time>.`, followed by `text` when it was given. A sleep without `label`
+is named `sleep-1`, `sleep-2` and so on. Starting a sleep under a label that is already sleeping does nothing.
+
+Reports use the custom message type `rex`, which pi shows as the label of the message; the model reads only the text.
+
 A watch runs on a fiber of the extension's runtime, not in the turn that started it, so Esc in the main thread does not
 stop it. It runs the same requests as the other actions on the same service instead of calling the tool again, so its
 polls do not run `tool_call` hooks and do not show up as tool calls.
 
-While panes are watched, the footer status `rex` shows `●(<running>/<total>)`: the watches still running and every watch started since the status was last empty, so `●(2/5)` means three of five panes have reported. With
+While panes are watched or sleeps run, the footer status `rex` shows `●(<running>/<total>)`: the watches still running and every watch started since the status was last empty, so `●(2/5)` means three of five panes have reported. With
 [pi-starship](https://www.npmjs.com/package/@ceo.paludetto/pi-starship) it appears as the `status:rex` module.
 
-`/background` lists the watched panes with their elapsed times. `/background cancel <block|all>` stops watching one pane or all of them; a
-cancelled watch sends no report.
+`/background` opens a list of the watched panes, with their elapsed times, and of the sleeps, with the time left. Pick
+one to stop it or, for a pane, to focus it; with more than one entry the list ends with `Stop all`. Without a UI,
+`/background` prints the same entries. `/background cancel <name|all>` stops the watches and sleeps of that name, or
+all of them. A watch or sleep that was stopped sends no report.
 
 ## The `rex` skill
 

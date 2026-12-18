@@ -28,6 +28,7 @@ export const REX_ACTIONS = [
 	"watch",
 	"move",
 	"reply",
+	"sleep",
 ] as const;
 
 export const REX_PLACEMENTS = ["tab", "right", "below", "float"] as const;
@@ -91,8 +92,8 @@ export const MAXIMUM_REASON_CHARACTERS = 240;
 /** The key the footer status is published under; pi-starship shows it as `status:rex`. */
 export const STATUS_KEY = "rex";
 
-/** The custom message type of a watch report. */
-export const MESSAGE_TYPE = "rex-watch";
+/** The custom message type of a watch or sleep report: the label Pi shows on the message. The model never sees it. */
+export const MESSAGE_TYPE = "rex";
 
 export const DEFAULT_REPORT_LINES = 18;
 

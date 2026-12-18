@@ -1,7 +1,8 @@
 import type { Reply } from "./terminals";
 import type { WatchOutcome } from "./watch-pane";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { WatchRequest } from "~/utilities/types";
+import type { BackgroundEntry } from "~/utilities/descriptions";
+import type { SleepRequest, WatchRequest } from "~/utilities/types";
 
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -19,16 +20,15 @@ import { PiApi } from "~/utilities/define-program";
 import { formatDuration } from "~/utilities/duration";
 import { cleanScreen } from "~/utilities/screen";
 
-/** A pane being watched in the background. */
-export type Watch = {
-	readonly block: string;
-	/** Epoch milliseconds, by the Effect clock. */
-	readonly startedAt: number;
-	/** Undefined for the moment between registering the watch and forking it. */
+/** A watched pane or a sleep, running in the background. */
+export type Watch = BackgroundEntry & {
+	/** Undefined for the moment between registering the entry and forking it. */
 	readonly fiber: Fiber.Fiber<void> | undefined;
 };
 
 type Watches = ReadonlyMap<string, Watch>;
+
+const keyOf = (entry: BackgroundEntry): string => `${entry.kind}:${entry.name}`;
 
 /**
  * The text of the footer status while panes are watched: the watches still running and every watch started since
@@ -59,20 +59,21 @@ function reasonOf(cause: Cause.Cause<unknown>): string {
 }
 
 /**
- * Watches panes in the background. A watch runs on a fiber in the layer's scope, not in the turn that started it:
- * neither Esc on the main thread nor the end of the tool call stops it. `/background cancel` and the end of the
- * session do. A watch that was cancelled sends no report.
+ * Watches panes and runs sleeps in the background. Each runs on a fiber in the layer's scope, not in the turn that
+ * started it: neither Esc on the main thread nor the end of the tool call stops it. `/background cancel` and the end
+ * of the session do. One that was cancelled sends no report.
  */
 export class Watcher extends Context.Service<Watcher, {
 	/**
 	 * Starts watching each pane of `request`, one watch each, and returns at once. When a pane's agent is done,
-	 * blocked, errored or
-	 * stalled, or the time is up, its last screen lines arrive as a `rex-watch` follow-up message.
+	 * blocked, errored or stalled, its program ends, or the time is up, its report arrives as a `rex` follow-up message.
 	 */
 	readonly start: (request: WatchRequest, context: ExtensionContext) => Effect.Effect<Reply>;
+	/** Returns at once and sends a `rex` follow-up message when `request.milliseconds` have passed. */
+	readonly sleep: (request: SleepRequest, context: ExtensionContext) => Effect.Effect<Reply>;
 	readonly list: Effect.Effect<readonly Watch[]>;
-	/** Stops the watch of `target`, or every watch when it is `all`. */
-	readonly cancel: (target: string) => Effect.Effect<void>;
+	/** Stops the watches and sleeps named `target`, only those of `kind` when given, or all of them for `all`. */
+	readonly cancel: (target: string, kind?: Watch["kind"]) => Effect.Effect<void>;
 }>()("rex/Watcher") {
 	public static readonly layer = Layer.effect(
 		Watcher,
@@ -83,6 +84,7 @@ export class Watcher extends Context.Service<Watcher, {
 			const watches = yield* Ref.make<Watches>(new Map());
 			const contextReference = yield* Ref.make<ExtensionContext | undefined>(undefined);
 			const total = yield* Ref.make(0);
+			const sleepCount = yield* Ref.make(0);
 
 			const list = Effect.map(Ref.get(watches), (current) => [...current.values()]);
 
@@ -101,58 +103,44 @@ export class Watcher extends Context.Service<Watcher, {
 				context.ui.setStatus(STATUS_KEY, running === 0 ? undefined : statusText(running, yield* Ref.get(total)));
 			});
 
-			const finish = (block: string) =>
+			const finish = (key: string) =>
 				Effect.andThen(
-					Ref.update(watches, (current) => new Map([...current].filter(([name]) => name !== block))),
+					Ref.update(watches, (current) => new Map([...current].filter(([name]) => name !== key))),
 					render,
 				);
 
-			/** Delivers the outcome of a watch to the agent as a follow-up message that starts a turn. */
-			const report = (watch: Watch, status: string, body: string) =>
-				Effect.gen(function* () {
-					const elapsed = formatDuration((yield* Clock.currentTimeMillis) - watch.startedAt);
+			/** Delivers a report to the agent as a follow-up message that starts a turn. */
+			const report = (content: string, details: Readonly<Record<string, string>>) =>
+				Effect.sync(() =>
+					pi.sendMessage(
+						{ customType: MESSAGE_TYPE, content, display: true, details },
+						{ deliverAs: "followUp", triggerTurn: true },
+					));
 
-					yield* Effect.sync(() =>
-						pi.sendMessage(
-							{
-								customType: MESSAGE_TYPE,
-								content: `Rex pane "${watch.block}" is ${status} after ${elapsed}:\n\n${body}`,
-								display: true,
-								details: { block: watch.block, status },
-							},
-							{ deliverAs: "followUp", triggerTurn: true },
-						),
-					);
-				});
+			const elapsedSince = (startedAt: number) =>
+				Effect.map(Clock.currentTimeMillis, (now) => formatDuration(now - startedAt));
 
-			/** Starts the watch of one pane; false when the pane was already watched. */
-			const startOne = Effect.fn("rex.watch")(function* (block: string, request: WatchRequest) {
-				const startedAt = yield* Clock.currentTimeMillis;
-				const entry: Watch = { block, startedAt, fiber: undefined };
+			/**
+			 * Registers `entry` and runs `work` for it on a fiber in the layer's scope; false when an entry of the same
+			 * kind and name runs already.
+			 */
+			const launch = Effect.fnUntraced(function* (entry: BackgroundEntry, work: Effect.Effect<void>) {
+				const key = keyOf(entry);
 
 				const added = yield* Ref.modify(watches, (current): readonly [boolean, Watches] =>
-					current.has(block) ? [false, current] : [true, new Map([...current, [block, entry]])]);
+					current.has(key) ? [false, current] : [true, new Map([...current, [key, { ...entry, fiber: undefined }]])]);
 
 				if (!added)
 					return false;
 
 				yield* Ref.update(total, (count) => count + 1);
 
-				const fiber = yield* watchPane(block, request).pipe(
-					Effect.provideService(Terminals, terminals),
-					Effect.matchCauseEffect({
-						onSuccess: (outcome) => report(entry, outcome.status, bodyOf(outcome, request.lines)),
-						onFailure: (cause) =>
-							Cause.hasInterruptsOnly(cause) ? Effect.void : report(entry, "unreachable", reasonOf(cause)),
-					}),
-					Effect.ensuring(Effect.suspend(() => finish(block))),
-					Effect.forkIn(scope),
-				);
+				const fiber = yield* work.pipe(Effect.ensuring(Effect.suspend(() => finish(key))), Effect.forkIn(scope));
 
 				const registered = yield* Ref.modify(watches, (current): readonly [boolean, Watches] => {
-					const found = current.get(block);
+					const found = current.get(key);
 
-					return found === undefined ? [false, current] : [true, new Map([...current, [block, { ...found, fiber }]])];
+					return found === undefined ? [false, current] : [true, new Map([...current, [key, { ...found, fiber }]])];
 				});
 
 				// A `/background cancel` that came between registering and forking must not leave the fiber running.
@@ -164,6 +152,25 @@ export class Watcher extends Context.Service<Watcher, {
 				return true;
 			});
 
+			const watchOne = (block: string, request: WatchRequest) =>
+				Effect.flatMap(Clock.currentTimeMillis, (startedAt) => {
+					const say = (status: string, body: string) =>
+						Effect.flatMap(elapsedSince(startedAt), (elapsed) =>
+							report(`Rex pane "${block}" is ${status} after ${elapsed}:\n\n${body}`, { block, status }));
+
+					return launch(
+						{ kind: "Pane", name: block, startedAt },
+						watchPane(block, request).pipe(
+							Effect.provideService(Terminals, terminals),
+							Effect.matchCauseEffect({
+								onSuccess: (outcome) => say(outcome.status, bodyOf(outcome, request.lines)),
+								onFailure: (cause) =>
+									Cause.hasInterruptsOnly(cause) ? Effect.void : say("unreachable", reasonOf(cause)),
+							}),
+						),
+					);
+				});
+
 			const start = Effect.fn("rex.watch-panes")(function* (request: WatchRequest, context: ExtensionContext) {
 				yield* Ref.set(contextReference, context);
 
@@ -171,7 +178,7 @@ export class Watcher extends Context.Service<Watcher, {
 				const already: string[] = [];
 
 				for (const block of new Set(request.targets)) {
-					const added = yield* startOne(block, request);
+					const added = yield* watchOne(block, request);
 
 					(added ? started : already).push(block);
 				}
@@ -191,20 +198,47 @@ export class Watcher extends Context.Service<Watcher, {
 				);
 			});
 
-			const cancel = (target: string) =>
+			const sleep = Effect.fn("rex.sleep")(function* (request: SleepRequest, context: ExtensionContext) {
+				yield* Ref.set(contextReference, context);
+
+				const name = request.label ?? `sleep-${yield* Ref.updateAndGet(sleepCount, (count) => count + 1)}`;
+				const startedAt = yield* Clock.currentTimeMillis;
+				const note = request.note === undefined ? "" : `\n\n${request.note}`;
+
+				const wake = Effect.sleep(request.milliseconds).pipe(
+					Effect.andThen(elapsedSince(startedAt)),
+					Effect.flatMap((elapsed) => report(`Rex sleep "${name}" is over after ${elapsed}.${note}`, { sleep: name })),
+				);
+
+				const added = yield* launch({ kind: "Sleep", name, startedAt, endsAt: startedAt + request.milliseconds }, wake);
+
+				if (!added)
+					return reply(`Already sleeping as "${name}".`, { sleep: name, started: false });
+
+				return reply(
+					[
+						`Sleeping as "${name}" for ${formatDuration(request.milliseconds)}: a rex message wakes you then.`,
+						" Keep working, or end the turn.",
+					].join(""),
+					{ sleep: name, started: true },
+				);
+			});
+
+			const cancel = (target: string, kind?: Watch["kind"]) =>
 				Effect.gen(function* () {
 					const current = yield* list;
-					const cancelled = current.filter((watch) => target === "all" || watch.block === target);
+					const cancelled = current.filter((watch) =>
+						target === "all" || (watch.name === target && (kind === undefined || watch.kind === kind)));
 
 					// A watch interrupted before it ran never reaches its own cleanup, so the entry is removed here too.
 					yield* Effect.forEach(cancelled, (watch) =>
 						Effect.andThen(
 							watch.fiber === undefined ? Effect.void : Fiber.interrupt(watch.fiber),
-							Effect.suspend(() => finish(watch.block)),
+							Effect.suspend(() => finish(keyOf(watch))),
 						));
 				});
 
-			return Watcher.of({ start, list, cancel });
+			return Watcher.of({ start, sleep, list, cancel });
 		}),
 	);
 }

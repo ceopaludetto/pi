@@ -42,6 +42,7 @@ const FIELDS: { readonly [Action in RexParameters["action"]]: readonly (keyof Re
 	close: ["action", "block", "tab", "force"],
 	watch: ["action", "block", "blocks", "lines", "timeout"],
 	move: ["action", "block", "anchor", "placement"],
+	sleep: ["action", "label", "text", "timeout"],
 };
 
 /** Characters a literal pattern escapes to match itself in a RegExp. */
@@ -346,6 +347,16 @@ function parseAction(parameters: RexParameters, cwd: string): Result.Result<Requ
 						timeoutMilliseconds: timeoutMilliseconds(parameters, DEFAULT_WATCH_TIMEOUT_MILLISECONDS),
 					});
 		}
+
+		case "sleep":
+			return parameters.timeout === undefined
+				? invalid("timeout is required: the seconds to sleep.")
+				: succeed({
+						kind: "Sleep",
+						label: parameters.label,
+						milliseconds: parameters.timeout * 1000,
+						note: parameters.text,
+					});
 
 		default:
 			return absurd(action);

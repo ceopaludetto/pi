@@ -23,7 +23,10 @@ export const specification = defineSpecification({
 				"tabs with move, and close a tab with close and tab: true (it refuses a tab that holds other panes ",
 				"unless force: true, and always the tab of this Pi). To supervise agents in the background, use ",
 				"watch with block or blocks: it returns at once, and when a pane's agent is done, blocked, errored or ",
-				"stalled, its last reply (its screen lines when there is none to read) arrives as a rex-watch message. ",
+				"stalled, its last reply (its screen lines when there is none to read) arrives as a message. Watch also ",
+				"reports a command when it ends, with its exit code: run waiting commands such as gh pr watch, gh run ",
+				"watch or a long test run in a pane with open and watch: true instead of in bash. To look at something ",
+				"later, use sleep instead of sleep in bash: it returns at once and a message wakes you. ",
 				"Panes are narrow and their screens hold the agent's footer: to read what a Pi agent said last, such as ",
 				"its final DONE or BLOCKED message, use reply, which returns the whole message from its session. List ",
 				"shows the tab of each pane. Use bash for commands whose output you only need once.",
@@ -39,6 +42,11 @@ export const specification = defineSpecification({
 				].join(""),
 				"Use rex wait or rex send with wait: true instead of sleep loops in bash.",
 				[
+					"Run commands that wait, such as gh pr watch, gh run watch --exit-status or a long test run, with rex ",
+					"open and watch: true instead of in bash; the exit code and the last screen lines arrive as a message. ",
+					"Use rex sleep instead of sleep in bash to look at something later.",
+				].join(""),
+				[
 					"Name a tab with rex open's tab (placement tab) or rex rename's tab, put more panes in it with ",
 					"rex open's anchor (a pane of that tab, placement right or below), and regroup open panes with ",
 					"rex move.",
@@ -51,7 +59,7 @@ export const specification = defineSpecification({
 					"Use rex watch instead of rex wait or rex send with wait: true to supervise subagents, so the main ",
 					"thread stays free; watch several panes at once with rex watch with blocks.",
 				].join(""),
-				"Do not poll panes that rex watch is watching; each result arrives as a rex-watch message.",
+				"Do not poll panes that rex watch is watching; each result arrives as a message.",
 				[
 					"Use rex reply, not rex read, for what a pi agent in a pane said last, such as its final DONE or ",
 					"BLOCKED message: it returns the whole message, not the cut screen with the agent's footer. Use ",

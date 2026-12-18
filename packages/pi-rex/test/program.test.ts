@@ -12,6 +12,9 @@ import program from "~/program";
 
 type Execution = { stdout: string; stderr: string; code: number; killed: boolean };
 
+/** What `process` prints for a pane whose program still runs. */
+const RUNNING = `{"last_exit":null}`;
+
 /** A rex CLI that answers the calls a pane read and a watch make; the pane's agent never settles. */
 const exec = vi.fn(async (_binary: string, commandArguments: string[]): Promise<Execution> => {
 	const [command = "", sub = ""] = commandArguments;
@@ -29,7 +32,7 @@ const exec = vi.fn(async (_binary: string, commandArguments: string[]): Promise<
 	if (commandArguments[4] === "program_status")
 		return succeed(`{"records":[{"state":"working","updated_at":"2026-01-01T00:00:00Z","app":"pi"}]}`);
 
-	return succeed("");
+	return succeed(commandArguments[4] === "process" ? RUNNING : "");
 });
 
 const sendMessage = vi.fn();
@@ -106,6 +109,67 @@ describe("program", () => {
 	});
 });
 
+describe("program: sleep and /background", () => {
+	beforeEach(() => {
+		vi.stubEnv("REX_BLOCK", "block:pi");
+		vi.stubEnv("REX_SESSION", "session:s");
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	it("sleeps in the background, and /background stops the sleep picked from a list", async () => {
+		const started = program.start(pi);
+		const select = vi.fn(async (_title: string, options: string[]) => options[0]);
+		const notify = vi.fn();
+		const result = await started.tool("rex", { action: "sleep", timeout: 60, label: "ci" }, undefined, toolContext);
+
+		assert.include(textOf(result), "Sleeping as \"ci\" for 1m00s");
+
+		await started.command("background", "", fake<ExtensionCommandContext>({ hasUI: true, ui: { select, notify } }));
+
+		assert.match(select.mock.calls[0]?.[1][0] ?? "", /^sleep ci \d+s, wakes in 1m00s$/);
+		assert.deepStrictEqual(select.mock.calls[1]?.[1], ["Stop"]);
+
+		await started.command("background", "", fake<ExtensionCommandContext>({ hasUI: true, ui: { select, notify } }));
+
+		assert.strictEqual(notify.mock.calls[0]?.[0], "No background watches");
+
+		await started.dispose();
+	});
+
+	it("focuses a watched pane picked in /background, and stops every entry with Stop all", async () => {
+		const started = program.start(pi);
+		const answers = ["agent", "Focus the pane", "Stop all"];
+		const select = vi.fn(async (_title: string, options: string[]) => {
+			const answer = answers.shift() ?? "";
+
+			return options.find((option) => option.startsWith(answer));
+		});
+
+		const notify = vi.fn();
+		const commandContext = fake<ExtensionCommandContext>({ hasUI: true, ui: { select, notify } });
+
+		await started.tool("rex", { action: "watch", block: "agent", timeout: 60 }, undefined, toolContext);
+		await started.tool("rex", { action: "sleep", timeout: 60 }, undefined, toolContext);
+		await started.command("background", "", commandContext);
+
+		assert.deepStrictEqual(select.mock.calls[1]?.[1], ["Stop", "Focus the pane"]);
+		assert.deepInclude(exec.mock.calls.map(([, commandArguments]) => commandArguments), ["focus", "block:abc"]);
+
+		await started.command("background", "", commandContext);
+
+		assert.strictEqual(select.mock.calls[2]?.[1].at(-1), "Stop all");
+
+		await started.command("background", "", commandContext);
+
+		assert.strictEqual(select.mock.calls.length, 3);
+
+		await started.dispose();
+	});
+});
+
 /** What a pane whose agent reports no status prints for the calls a prompt start makes. */
 function silent(commandArguments: string[]): string {
 	if (commandArguments[0] === "run")
@@ -145,7 +209,7 @@ describe("program: open with prompt and watch", () => {
 					: `{"records":[{"state":"idle","updated_at":"2026-01-01T00:00:00Z","app":"pi"}]}`);
 			}
 
-			return succeed("");
+			return succeed(commandArguments[4] === "process" ? RUNNING : "");
 		});
 	}
 

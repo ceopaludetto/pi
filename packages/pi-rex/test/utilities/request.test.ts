@@ -385,4 +385,23 @@ describe("parseRequest: wait, send with wait, watch and the herdr-parity actions
 		assert.include(reason({ action: "reply", block: "a", lines: 5 }), "lines not used by reply");
 		assert.include(reason({ action: "list", block: "a" }), "not used by list");
 	});
+
+	it("parses sleep: the seconds are required, the label and the note are optional", () => {
+		assert.deepStrictEqual(parsed({ action: "sleep", timeout: 300, label: "ci", text: "Check CI." }), {
+			kind: "Sleep",
+			label: "ci",
+			milliseconds: 300_000,
+			note: "Check CI.",
+		});
+
+		assert.deepStrictEqual(parsed({ action: "sleep", timeout: 5 }), {
+			kind: "Sleep",
+			label: undefined,
+			milliseconds: 5000,
+			note: undefined,
+		});
+
+		assert.include(reason({ action: "sleep" }), "timeout is required");
+		assert.include(reason({ action: "sleep", timeout: 5, block: "a" }), "block not used by sleep");
+	});
 });
