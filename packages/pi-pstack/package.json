@@ -1,8 +1,7 @@
 {
 	"name": "@ceo.paludetto/pi-pstack",
 	"type": "module",
-	"version": "0.3.0",
-	"private": true,
+	"version": "0.4.1",
 	"description": "Cursor's pstack skills for pi, with an adapter that maps Cursor's tools to Rex panes",
 	"author": {
 		"name": "Carlos Paludetto",
@@ -20,6 +19,10 @@
 	"files": [
 		"pstack"
 	],
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
 	"scripts": {
 		"sync": "node src/main.ts",
 		"test": "vp test"
