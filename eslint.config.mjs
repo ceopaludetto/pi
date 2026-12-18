@@ -70,6 +70,13 @@ export default eslint(
 
 			// Skill lock
 			"skills-lock.json",
+
+			// pstack files copied from upstream by the pi-pstack sync. Its adapter, pstack/docs/harness/pi.md, is written
+			// here and stays linted.
+			"packages/pi-pstack/pstack/*.*",
+			"packages/pi-pstack/pstack/agents/**",
+			"packages/pi-pstack/pstack/docs/guide/**",
+			"packages/pi-pstack/pstack/skills/**",
 		],
 	},
 );

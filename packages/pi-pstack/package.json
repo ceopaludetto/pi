@@ -1,0 +1,37 @@
+{
+	"name": "@ceo.paludetto/pi-pstack",
+	"type": "module",
+	"version": "0.3.0",
+	"private": true,
+	"description": "Cursor's pstack skills for pi, with an adapter that maps Cursor's tools to Rex panes",
+	"author": {
+		"name": "Carlos Paludetto",
+		"email": "ceo.paludetto@gmail.com"
+	},
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/ceopaludetto/pi.git",
+		"directory": "packages/pi-pstack"
+	},
+	"keywords": [
+		"pi-package"
+	],
+	"files": [
+		"pstack"
+	],
+	"scripts": {
+		"sync": "node src/main.ts",
+		"test": "vp test"
+	},
+	"devDependencies": {
+		"@effect/vitest": "catalog:",
+		"effect": "catalog:",
+		"vite-plus": "catalog:"
+	},
+	"pi": {
+		"skills": [
+			"./pstack/skills"
+		]
+	}
+}
